@@ -17,6 +17,12 @@ final class UpdateNotice
 {
 	/** Newest first; ids go up by one per notice. */
 	static final List<Notice> NOTICES = Collections.unmodifiableList(Arrays.asList(
+		new Notice(2, "1.3.1", "Resizable reminders, icons and fonts",
+			new Note("Reminders > Size", "Makes the recast box and warnings bigger or smaller. Holding Alt and"
+				+ " dragging a box's edge works too."),
+			new Note("Reminders > Show As", "Shows them as a row of icons instead of words. Hover an icon for its words."),
+			new Note("Reminders > Font", "Game, Game Plain or Arial for the recast box and warnings."),
+			new Note("Timer > Font", "The same choice for the timer above your thrall.")),
 		new Notice(1, "1.3.0", "Recast Guard, a recast sound and flash, and a low runes warning",
 			new Note("Recast Guard > Guard", "Dims the Resurrect spells while your thrall is out, and can block"
 				+ " left-clicks on them, so you don't recast by accident."),

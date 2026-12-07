@@ -13,10 +13,11 @@ import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.NPC;
+import net.runelite.api.Skill;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
@@ -30,13 +31,14 @@ import net.runelite.client.events.ConfigChanged;
 /**
  * Thrall casts left from the runes in the inventory and rune pouch, with
  * worn staves and tomes supplying their runes. The tier counted is the one
- * we last cast (taken from our claimed thrall's NPC ID and saved to the
- * RuneLite profile), or greater before the first cast. Counted
+ * we last cast (told by the runes the cast took, {@link #castTier}, and saved
+ * to the RuneLite profile), or greater before the first cast. Counted
  * on the game tick after the inventory, equipment, rune pouch or setting
- * changes, and sent to the sidebar panel. Below Warn Below, on the Arceuus
- * spellbook with the Book of the Dead, there is one warning
+ * changes, and sent to the sidebar panel. Below Warn Below, with the Book of
+ * the Dead on the Arceuus spellbook (or on Lunar with 96 Magic, through
+ * Spellbook Swap: {@link Spellbooks}), there is one warning
  * ({@link RuneWarning}): the sidebar shows it, and {@link ThrallReminders}
- * shows it in game. It comes on 3 seconds late and never while the bank is
+ * shows it in game. It comes on about 3.6 seconds late and never while the bank is
  * open ({@link RuneWarningGate}), so gearing up doesn't set it off.
  */
 @Slf4j
@@ -46,7 +48,6 @@ public class ThrallCasts
 	private static final String LAST_TIER_KEY = "lastThrallTier";
 
 	private final Client client;
-	private final ThrallTracker tracker;
 	private final ThrallReminders reminders;
 	private final ThrallInOneConfig config;
 	private final ConfigManager configManager;
@@ -60,13 +61,16 @@ public class ThrallCasts
 	/** Where the count goes; null while the sidebar panel is off. */
 	@Nullable
 	private volatile ThrallPanel panel;
-	/** We carry the Book of the Dead and are on the Arceuus spellbook: the count is worth showing. */
+	/**
+	 * We carry the Book of the Dead and are on a book a thrall can be summoned
+	 * from ({@link Spellbooks}: Arceuus, or Lunar with 96 Magic): the warning applies.
+	 */
 	private boolean canSummon;
+	/** The unboosted Magic level at the last count, or -1. */
+	private int magicSeen = -1;
 	@Nullable
 	private ThrallTier lastTier;
 	private boolean lastTierLoaded;
-	@Nullable
-	private NPC seenOwned;
 	private boolean dirty;
 	/** Worn item ids by slot at the last worn change, or null before one. */
 	@Nullable
@@ -76,11 +80,9 @@ public class ThrallCasts
 	private String pushed;
 
 	@Inject
-	ThrallCasts(Client client, ThrallTracker tracker, ThrallReminders reminders, ThrallInOneConfig config,
-		ConfigManager configManager)
+	ThrallCasts(Client client, ThrallReminders reminders, ThrallInOneConfig config, ConfigManager configManager)
 	{
 		this.client = client;
-		this.tracker = tracker;
 		this.reminders = reminders;
 		this.config = config;
 		this.configManager = configManager;
@@ -94,14 +96,33 @@ public class ThrallCasts
 		gate.reset();
 		reminders.setRuneWarning(warning);
 		canSummon = false;
+		magicSeen = -1;
 		lastTier = null;
 		lastTierLoaded = false;
-		seenOwned = null;
 		// Forget the worn ids too: the next worn change always recounts, whatever happened while we weren't listening.
 		wornSeen = null;
 		dirty = true;
 		pushed = null;
 		pushToPanel();
+	}
+
+	/**
+	 * We cast a thrall of this tier, as the runes that left show
+	 * ({@link ThrallSummons}). Not from the thrall we claimed: a claim can
+	 * pick up someone else's thrall of the same type, and its tier would then
+	 * stick until our next cast. Client thread.
+	 */
+	void castTier(ThrallTier tier)
+	{
+		// A cast seen before the first tick's load wins over the saved tier.
+		lastTierLoaded = true;
+		if (tier != lastTier)
+		{
+			lastTier = tier;
+			configManager.setRSProfileConfiguration(ThrallInOneConfig.GROUP, LAST_TIER_KEY, tier.name());
+			log.debug("Last thrall tier now {}", tier);
+			dirty = true;
+		}
 	}
 
 	/** The tier counted: the last one we cast, or greater before our first cast. */
@@ -201,6 +222,20 @@ public class ThrallCasts
 		}
 	}
 
+	/**
+	 * Reaching 96 Magic makes Lunar a book thralls can be summoned from
+	 * ({@link Spellbooks}). Only the unboosted level counts, so a brew or a
+	 * boost, which also fire this, doesn't recount.
+	 */
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		if (event.getSkill() == Skill.MAGIC && event.getLevel() != magicSeen)
+		{
+			dirty = true;
+		}
+	}
+
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
@@ -230,20 +265,6 @@ public class ThrallCasts
 			lastTierLoaded = true;
 			lastTier = loadLastTier();
 			dirty = true;
-		}
-
-		NPC owned = tracker.getOwned();
-		if (owned != seenOwned)
-		{
-			seenOwned = owned;
-			ThrallTier tier = owned == null ? null : ThrallTier.of(owned.getId());
-			if (tier != null && tier != lastTier)
-			{
-				lastTier = tier;
-				configManager.setRSProfileConfiguration(ThrallInOneConfig.GROUP, LAST_TIER_KEY, tier.name());
-				log.debug("Last thrall tier now {}", tier);
-				dirty = true;
-			}
 		}
 
 		if (dirty)
@@ -312,7 +333,9 @@ public class ThrallCasts
 			RunePouch.addContents(client, carried);
 		}
 
-		canSummon = book && client.getVarbitValue(VarbitID.SPELLBOOK) == ThrallReminders.ARCEUUS_SPELLBOOK;
+		int magicLevel = client.getRealSkillLevel(Skill.MAGIC);
+		magicSeen = magicLevel;
+		canSummon = book && Spellbooks.canSummonFrom(client.getVarbitValue(VarbitID.SPELLBOOK), magicLevel);
 		castsLeft = CastsCounter.castsLeft(getNextTier(), carried, worn);
 		due = RuneWarning.of(CastsCounter.castsWithCarried(getNextTier(), carried, worn),
 			config.castsWarnBelow(), canSummon);

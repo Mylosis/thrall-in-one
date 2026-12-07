@@ -20,6 +20,7 @@ import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.HitsplatApplied;
+import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.ProjectileMoved;
 import net.runelite.client.eventbus.Subscribe;
 
@@ -34,7 +35,10 @@ import net.runelite.client.eventbus.Subscribe;
  * attack expects one hitsplat of 0 to 3 (thralls always hit, max 3) on its
  * target within a tick of when it should land, and the first such hitsplat
  * is counted as the thrall's. If one of our own hits of 3 or less lands on
- * the same target in the same tick, the count can be off by that hit.
+ * the same target in the same tick, the count can be off by that hit: the
+ * hitsplats can't tell them apart (a thrall's 0 and 1–3 have the same types
+ * as ours). A zombified thrall reports no target; its hit is expected on the
+ * NPC our last hit landed on ({@link ZombieTarget}).
  */
 @Slf4j
 @Singleton
@@ -52,7 +56,11 @@ public class ThrallDamage
 	/** Small hitsplats of ours this tick that no thrall attack has claimed (yet). */
 	private final List<SeenHitsplat> unclaimed = new ArrayList<>();
 	private final Set<Projectile> seenProjectiles = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** Damage we took this tick and last, to spot the recoil and Vengeance it sends back. */
+	private final List<SeenHitsplat> taken = new ArrayList<>();
 
+	/** The NPC our last own hit landed on, which a zombified thrall stays on. */
+	private final ZombieTarget<Actor> zombieTarget = new ZombieTarget<>();
 	/** The last NPC we attacked; our thrall keeps attacking it after we stop. */
 	@Nullable
 	private Actor lastPlayerTarget;
@@ -72,9 +80,11 @@ public class ThrallDamage
 	{
 		expected.clear();
 		unclaimed.clear();
+		taken.clear();
 		seenProjectiles.clear();
 		lastThrall = null;
 		lastPlayerTarget = null;
+		zombieTarget.reset();
 	}
 
 	@Subscribe
@@ -140,6 +150,24 @@ public class ThrallDamage
 		return actor == null ? "an unknown NPC" : actor.getName();
 	}
 
+	/** For debug lines: the NPC's name and scene index, so two of a kind can be told apart. */
+	private static String nameWithIndex(@Nullable Actor actor)
+	{
+		return actor instanceof NPC ? actor.getName() + "#" + ((NPC) actor).getIndex() : nameOf(actor);
+	}
+
+	/** An NPC still there to be hit (one gone from the scene is forgotten in {@link #onNpcDespawned}). */
+	private static boolean stillThere(Actor actor)
+	{
+		return !(actor instanceof NPC) || !((NPC) actor).isDead();
+	}
+
+	@Subscribe
+	public void onNpcDespawned(NpcDespawned event)
+	{
+		zombieTarget.forget(event.getNpc());
+	}
+
 	@Subscribe
 	public void onAnimationChanged(AnimationChanged event)
 	{
@@ -162,11 +190,25 @@ public class ThrallDamage
 		}
 
 		// Measured in game: a zombified thrall attacks every 4 ticks without
-		// reporting a target, and the hitsplat follows a tick later.
-		Actor target = targetOf(thrall, null);
-		log.debug("Thrall attack animation {} at {} on tick {}", thrall.getAnimation(), nameOf(target), tick);
-		// Never the same tick: a hitsplat arriving with the animation is our own hit.
-		expect(target, ThrallType.MELEE, tick + 1, tick + 2);
+		// reporting a target, and the hitsplat follows a tick later. It stays on
+		// its target until our first hit lands on a new one, including a hit in
+		// this same tick (ZombieTarget). That hit may reach us after this event,
+		// so the target is worked out when a hitsplat could be the zombie's.
+		// Never the same tick: a hitsplat arriving with the animation is our own
+		// hit, so no unclaimed hitsplat can be this attack's.
+		Player me = client.getLocalPlayer();
+		Actor current = me != null && me.getInteracting() instanceof NPC ? me.getInteracting() : null;
+		log.debug("Thrall attack animation {} on tick {} (our last hit so far on {}, our target {})",
+			thrall.getAnimation(), tick, nameWithIndex(zombieTarget.lastHitUpTo(tick)), nameWithIndex(current));
+		expected.add(new ExpectedHit(null, ThrallType.MELEE, tick + 1, tick + 2, tick, current, lastPlayerTarget));
+	}
+
+	/** Who an expected hit should land on; for a zombie's attack, decided now from our hits up to its tick. */
+	@Nullable
+	private Actor targetOf(ExpectedHit hit)
+	{
+		return hit.zombieTick < 0 ? hit.target
+			: zombieTarget.pick(hit.zombieTick, hit.current, hit.lastAttacked, ThrallDamage::stillThere);
 	}
 
 	@Subscribe
@@ -175,23 +217,42 @@ public class ThrallDamage
 		Hitsplat hitsplat = event.getHitsplat();
 		Actor target = event.getActor();
 		int tick = client.getTickCount();
-		if (log.isDebugEnabled() && expected.stream().anyMatch(hit -> hit.target == null || hit.target == target))
+		if (log.isDebugEnabled() && !expected.isEmpty())
 		{
 			log.debug("Hitsplat {} (type {}, mine {}) on {} at tick {}",
-				hitsplat.getAmount(), hitsplat.getHitsplatType(), hitsplat.isMine(), target.getName(), tick);
+				hitsplat.getAmount(), hitsplat.getHitsplatType(), hitsplat.isMine(), nameWithIndex(target), tick);
 		}
 		// Unnamed NPCs are hidden helpers (ThrallFights.isNamed): their hitsplats are bookkeeping, and
 		// matching one would use up the expected hit that belongs on the real target.
-		if (!hitsplat.isMine() || hitsplat.getAmount() > THRALL_MAX_HIT || target == client.getLocalPlayer()
+		if (target == client.getLocalPlayer())
+		{
+			if (hitsplat.getAmount() > 0)
+			{
+				taken.add(new SeenHitsplat(target, hitsplat.getAmount(), tick));
+			}
+			return;
+		}
+		if (!hitsplat.isMine() || !(target instanceof NPC)
 			|| !ThrallFights.isNamed(target.getName()))
 		{
+			return;
+		}
+		if (hitsplat.getAmount() > THRALL_MAX_HIT)
+		{
+			// Too big for a thrall: ours.
+			ownHit(target, hitsplat.getAmount(), tick);
 			return;
 		}
 
 		for (Iterator<ExpectedHit> it = expected.iterator(); it.hasNext(); )
 		{
 			ExpectedHit hit = it.next();
-			if ((hit.target == null || hit.target == target) && tick >= hit.fromTick && tick <= hit.toTick)
+			if (tick < hit.fromTick || tick > hit.toTick)
+			{
+				continue;
+			}
+			Actor expectedOn = targetOf(hit);
+			if (expectedOn == null || expectedOn == target)
 			{
 				it.remove();
 				record(hitsplat.getAmount(), target, tick, hit.type);
@@ -199,12 +260,36 @@ public class ThrallDamage
 			}
 		}
 
+		// No thrall attack claims it: ours, as far as a zombie's target goes. A
+		// bolt fired later this tick may still claim it below, but a zombie's hit
+		// never lands in its attack's own tick, so it can't be one of those.
+		ownHit(target, hitsplat.getAmount(), tick);
+
 		// The thrall's attack may show up later in this same tick; keep the
 		// hitsplat until the tick ends so that attack can still claim it.
 		if (tracker.getOwned() != null)
 		{
 			unclaimed.add(new SeenHitsplat(target, hitsplat.getAmount(), tick));
 		}
+	}
+
+	/**
+	 * One of our hits landed: it moves a zombie onto that NPC, unless it's the
+	 * size of the recoil or Vengeance from a hit we took the tick before
+	 * (those land on whatever hit us and don't move the zombie).
+	 */
+	private void ownHit(Actor target, int amount, int tick)
+	{
+		for (SeenHitsplat hit : taken)
+		{
+			if (hit.tick == tick - 1 && ZombieTarget.reflects(amount, hit.amount))
+			{
+				log.debug("Hit {} on {} at tick {} looks like recoil or Vengeance; the zombie stays put",
+					amount, nameWithIndex(target), tick);
+				return;
+			}
+		}
+		zombieTarget.ownHit(target, tick);
 	}
 
 	/**
@@ -242,6 +327,7 @@ public class ThrallDamage
 		int tick = client.getTickCount();
 		expected.removeIf(hit -> hit.toTick < tick);
 		unclaimed.removeIf(seen -> seen.tick < tick);
+		taken.removeIf(seen -> seen.tick < tick - 1);
 		seenProjectiles.removeIf(projectile -> projectile.getRemainingCycles() <= 0);
 	}
 
@@ -254,7 +340,14 @@ public class ThrallDamage
 				reset();
 				break;
 			case HOPPING:
+				expected.clear();
+				unclaimed.clear();
+				lastPlayerTarget = null;
+				zombieTarget.reset();
+				seenProjectiles.clear();
+				break;
 			case LOADING:
+				// Mid-fight region loads keep the NPCs (one gone is forgotten as it despawns).
 				expected.clear();
 				unclaimed.clear();
 				lastPlayerTarget = null;
@@ -278,13 +371,28 @@ public class ThrallDamage
 		final ThrallType type;
 		final int fromTick;
 		final int toTick;
+		/** For a zombie's attack: its tick, and our target and last target then; -1 otherwise. */
+		final int zombieTick;
+		@Nullable
+		final Actor current;
+		@Nullable
+		final Actor lastAttacked;
 
-		ExpectedHit(Actor target, @Nullable ThrallType type, int fromTick, int toTick)
+		ExpectedHit(@Nullable Actor target, @Nullable ThrallType type, int fromTick, int toTick)
+		{
+			this(target, type, fromTick, toTick, -1, null, null);
+		}
+
+		ExpectedHit(@Nullable Actor target, @Nullable ThrallType type, int fromTick, int toTick,
+			int zombieTick, @Nullable Actor current, @Nullable Actor lastAttacked)
 		{
 			this.target = target;
 			this.type = type;
 			this.fromTick = fromTick;
 			this.toTick = toTick;
+			this.zombieTick = zombieTick;
+			this.current = current;
+			this.lastAttacked = lastAttacked;
 		}
 	}
 

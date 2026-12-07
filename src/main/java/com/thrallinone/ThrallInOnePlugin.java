@@ -20,6 +20,7 @@ import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.input.MouseManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
@@ -52,6 +53,9 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 
 	@Inject
 	private OverlayManager overlayManager;
+
+	@Inject
+	private MouseManager mouseManager;
 
 	@Inject
 	private ThrallTracker tracker;
@@ -159,6 +163,9 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		overlayManager.add(outlineOverlay);
 		overlayManager.add(timerOverlay);
 		overlayManager.add(reminderOverlay);
+		// After add, which loads the rectangle RuneLite saved from the last resize.
+		reminderOverlay.loadScale();
+		mouseManager.registerMouseListener(0, reminderOverlay.resizeWatch);
 		overlayManager.add(flashOverlay);
 		if (developerMode)
 		{
@@ -237,6 +244,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		overlayManager.remove(outlineOverlay);
 		overlayManager.remove(timerOverlay);
 		overlayManager.remove(reminderOverlay);
+		mouseManager.unregisterMouseListener(reminderOverlay.resizeWatch);
 		overlayManager.remove(flashOverlay);
 		overlayManager.remove(debugOverlay);
 		running = false;
@@ -266,7 +274,11 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		{
 			cacheConfig();
 			updateRenderHook();
-			if ("sidebarPanel".equals(event.getKey()))
+			if (ThrallReminderOverlay.SCALE_KEY.equals(event.getKey()))
+			{
+				reminderOverlay.loadScale();
+			}
+			else if ("sidebarPanel".equals(event.getKey()))
 			{
 				SwingUtilities.invokeLater(this::updateSidebar);
 			}
@@ -297,6 +309,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 	{
 		SettingsMigration.run(configManager, config);
 		cacheConfig();
+		reminderOverlay.loadScale();
 		updateRenderHook();
 		updateNotifier.start();
 		SwingUtilities.invokeLater(() ->
@@ -332,13 +345,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 	 */
 	private void updateRenderHook()
 	{
-		clientThread.invoke(() ->
-		{
-			if (running)
-			{
-				setRenderHook(hideOwn || hideOthers);
-			}
-		});
+		clientThread.invoke(() -> setRenderHook(hideOwn || hideOthers));
 	}
 
 	/**
@@ -347,6 +354,8 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 	 */
 	private synchronized void setRenderHook(boolean on)
 	{
+		// Checked under the lock, so a settings change queued as the plugin stops can't hook back in.
+		on = on && running;
 		if (on != renderHooked)
 		{
 			renderHooked = on;

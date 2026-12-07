@@ -18,8 +18,9 @@ import net.runelite.client.game.ItemManager;
  *
  * <p>The runes that leave the inventory or rune pouch between the tick before
  * the cast and the tick after it are measured (staves, tomes and combination
- * runes change them) only to price the cast; the records keep the cost, not
- * the runes.
+ * runes change them) to price the cast and to tell which tier it was
+ * ({@link RuneCounts#tierCast}), which {@link ThrallCasts} counts casts for;
+ * the records keep the cost, not the runes.
  */
 @Slf4j
 @Singleton
@@ -32,6 +33,7 @@ class ThrallSummons
 	private final ThrallTracker tracker;
 	private final ThrallStatsStore store;
 	private final ItemManager itemManager;
+	private final ThrallCasts casts;
 
 	/** Casts this login session. */
 	@Getter
@@ -55,12 +57,14 @@ class ThrallSummons
 	private final int[] pouchSeen = new int[RunePouch.RAW_SIZE];
 
 	@Inject
-	ThrallSummons(Client client, ThrallTracker tracker, ThrallStatsStore store, ItemManager itemManager)
+	ThrallSummons(Client client, ThrallTracker tracker, ThrallStatsStore store, ItemManager itemManager,
+		ThrallCasts casts)
 	{
 		this.client = client;
 		this.tracker = tracker;
 		this.store = store;
 		this.itemManager = itemManager;
+		this.casts = casts;
 	}
 
 	void reset()
@@ -156,6 +160,12 @@ class ThrallSummons
 		if (tick == pending.castTick + 1)
 		{
 			pending.after = runes;
+			pending.tier = RuneCounts.tierCast(pending.before, runes);
+			log.debug("Cast at tick {} paid for a {} thrall", pending.castTick, pending.tier);
+			if (pending.tier != null)
+			{
+				casts.castTier(pending.tier);
+			}
 		}
 
 		NPC owned = tracker.getOwned();
@@ -166,7 +176,8 @@ class ThrallSummons
 		}
 
 		ThrallType type = raised ? ThrallType.of(owned.getId()) : null;
-		ThrallTier tier = raised ? ThrallTier.of(owned.getId()) : null;
+		// The runes say which tier we cast even if the thrall claimed is someone else's.
+		ThrallTier tier = pending.tier != null ? pending.tier : raised ? ThrallTier.of(owned.getId()) : null;
 		Map<Integer, Integer> used = tier == null
 			? Collections.emptyMap()
 			: RuneCounts.usedByCast(tier, pending.before, pending.after);
@@ -191,6 +202,9 @@ class ThrallSummons
 		final NPC ownedBefore;
 		@Nullable
 		Map<Integer, Integer> after;
+		/** The tier the runes that left paid for ({@link RuneCounts#tierCast}), or null if they don't tell. */
+		@Nullable
+		ThrallTier tier;
 
 		PendingSummon(int castTick, Map<Integer, Integer> before, @Nullable NPC ownedBefore)
 		{

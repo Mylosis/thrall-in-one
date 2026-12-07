@@ -27,6 +27,7 @@ import java.util.Set;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Named;
+import javax.inject.Provider;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.Icon;
@@ -58,8 +59,8 @@ import net.runelite.client.util.ImageUtil;
  * tiles (summoned, prayer drained, gp spent), then boxes for this session,
  * lifetime, Mage / Ranged / Melee, raids and casts left, and a records
  * reset. Each box folds away from its title, and stays folded after a
- * restart. In RuneLite's developer mode, buttons at the very bottom preview
- * each reminder and the newest update notes. Updates arrive from {@link ThrallFights} and
+ * restart. In RuneLite's developer mode, a Dev Tools box ({@link DevTools}) sits
+ * at the very bottom. Updates arrive from {@link ThrallFights} and
  * {@link ThrallCasts} as copies, on the Swing thread; button actions go back
  * on the client thread.
  */
@@ -94,7 +95,6 @@ class ThrallPanel extends PluginPanel
 	private final ClientThread clientThread;
 	private final ThrallFights fights;
 	private final ThrallCasts casts;
-	private final ThrallReminders reminders;
 	private final ConfigManager configManager;
 	private final UpdateNotifier updateNotifier;
 	private final Set<String> folded = new LinkedHashSet<>();
@@ -117,14 +117,13 @@ class ThrallPanel extends PluginPanel
 	private int savedSummons;
 
 	@Inject
-	ThrallPanel(ClientThread clientThread, ThrallFights fights, ThrallCasts casts, ThrallReminders reminders,
+	ThrallPanel(ClientThread clientThread, ThrallFights fights, ThrallCasts casts,
 		ConfigManager configManager, ItemManager itemManager, SkillIconManager skillIcons, UpdateNotifier updateNotifier,
-		@Named("developerMode") boolean developerMode)
+		@Named("developerMode") boolean developerMode, Provider<DevTools> devTools)
 	{
 		this.clientThread = clientThread;
 		this.fights = fights;
 		this.casts = casts;
-		this.reminders = reminders;
 		this.configManager = configManager;
 		this.updateNotifier = updateNotifier;
 		readFolded();
@@ -164,8 +163,9 @@ class ThrallPanel extends PluginPanel
 		// RuneLite's developer mode (./gradlew run), never to players.
 		if (developerMode)
 		{
-			FoldingBox previewBox = new FoldingBox("preview", "Preview");
-			previewBox.setContent(previewButtons());
+			// Id "preview" kept, so a box folded before the rename stays folded.
+			FoldingBox previewBox = new FoldingBox("preview", "Dev Tools");
+			previewBox.setContent(devTools.get().content(this::updateNotes));
 			add(previewBox);
 		}
 
@@ -225,37 +225,6 @@ class ThrallPanel extends PluginPanel
 		});
 	}
 
-	private JPanel previewButtons()
-	{
-		JPanel buttons = new JPanel(new GridLayout(0, 2, 4, 4));
-		buttons.setOpaque(false);
-		for (PreviewReminder reminder : PreviewReminder.values())
-		{
-			JButton button = new JButton(reminder.getName());
-			button.setFocusPainted(false);
-			button.setToolTipText("Show " + reminder.getShows() + " for "
-				+ ThrallReminders.PREVIEW_MILLIS / 1000 + " seconds, whatever your reminder settings");
-			button.addActionListener(e -> clientThread.invoke(() -> reminders.preview(reminder)));
-			buttons.add(button);
-		}
-
-		// Full width under the reminders: it isn't one of them.
-		JButton notes = new JButton("Update Notes");
-		notes.setFocusPainted(false);
-		notes.setToolTipText("Show the newest update notes at the top of this panel, and their chat line if you're"
-			+ " logged in (unless Show Update Notes is off)");
-		notes.addActionListener(e -> clientThread.invoke(() ->
-		{
-			updateNotifier.showLatestForTesting();
-			SwingUtilities.invokeLater(this::updateNotes);
-		}));
-		JPanel content = new JPanel(new BorderLayout(0, 4));
-		content.setOpaque(false);
-		content.add(buttons, BorderLayout.CENTER);
-		content.add(notes, BorderLayout.SOUTH);
-		return content;
-	}
-
 	/**
 	 * Casts left for the tier we'd cast next; -1 before it's counted. Low
 	 * turns the count orange. The casts warning ({@link RuneWarning}, the
@@ -283,7 +252,8 @@ class ThrallPanel extends PluginPanel
 		if (left >= 0 && !canSummon)
 		{
 			content.add(rows(Arrays.asList(new Row("Can't Summon Now", "",
-				"You need the Book of the Dead with you and the Arceuus spellbook", ColorScheme.LIGHT_GRAY_COLOR))));
+				"You need the Book of the Dead with you, and the Arceuus spellbook or Lunar with 96 Magic",
+				ColorScheme.LIGHT_GRAY_COLOR))));
 		}
 		castsBox.setContent(content);
 	}

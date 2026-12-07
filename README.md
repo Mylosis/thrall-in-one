@@ -17,14 +17,15 @@ It has the reminders you'd expect: a recast prompt when your thrall runs out, an
 - Covers every thrall, including the Leagues and Deadman variants.
 
 **Timer**
-- Seconds left shown above your thrall at the size you choose, turning orange as it runs out.
+- Seconds left shown above your thrall in the font and size you choose, turning orange as it runs out.
 - Matches the game's duration, including the Master Combat Achievement bonus, and carries on if the plugin restarts while your thrall is out.
 
 **Reminders**
 - A Recast Thrall box when your thrall runs out mid-fight, and an optional notification for when you're tabbed out.
 - An optional sound just before your thrall runs out (a bell, chime or ping, as loud as you like), and an optional screen flash.
-- Warnings if you're off the Arceuus spellbook or don't have your Book of the Dead, only in fights while you're using thralls.
+- Warnings if you're off the Arceuus spellbook or don't have your Book of the Dead, only in fights while you're using thralls. Lunar with 96 Magic counts as Arceuus, since Spellbook Swap can summon from it.
 - Stays quiet in places thralls can't be summoned.
+- Make the boxes any size, pick their font, or show them as a row of icons.
 
 **Recast Guard**
 - Dims the Resurrect spells while your thrall is out, and can ignore left-clicks on them, so you don't recast by accident.
@@ -37,7 +38,7 @@ It has the reminders you'd expect: a recast prompt when your thrall runs out, an
 
 **Casts remaining**
 - How many more thralls the runes you're carrying will pay for.
-- A warning on screen and in the sidebar when you're running low or out, while you're on the Arceuus spellbook with your Book of the Dead.
+- A warning on screen and in the sidebar when you're running low or out, while you're on the Arceuus spellbook (or Lunar with 96 Magic) with your Book of the Dead.
 
 **Sidebar panel**
 - All of your stats in one place, opened from the plugin's sidebar button.
@@ -51,6 +52,10 @@ Other plugins that hide, highlight or track thralls may not work well alongside 
 
 ## Changelog
 
+- **1.3.1:**
+  - Resize the recast box and warnings: hold Alt and drag a box's edge, or set Reminders > Size.
+  - Show them as a row of icons instead of words (Reminders > Show As). Hover an icon for its words.
+  - Choose a font for the reminders and the timer: Game, Game Plain or Arial (Reminders > Font, Timer > Font).
 - **1.3.0:**
   - Recast Guard: dims the Resurrect spells while your thrall is out, and can block left-clicks on them, so you don't recast by accident.
   - Recast Sound and Recast Flash (Reminders): a sound just before your thrall runs out, and a screen flash when it's time to recast.

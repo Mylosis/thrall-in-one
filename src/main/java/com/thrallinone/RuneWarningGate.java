@@ -12,7 +12,7 @@ package com.thrallinone;
  */
 final class RuneWarningGate
 {
-	/** 3 seconds. */
+	/** The warning comes on at the tick after these: 6 ticks, about 3.6 seconds. */
 	static final int GRACE_TICKS = 5;
 
 	private RuneWarning shown = RuneWarning.NONE;

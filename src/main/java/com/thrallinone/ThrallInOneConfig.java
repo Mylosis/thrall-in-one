@@ -85,11 +85,23 @@ public interface ThrallInOneConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "reminderStyle",
+		name = "    Show As",
+		description = "Words, or a row of small icons, for the recast box and the warnings. Hover an icon for its words",
+		section = remindersSection,
+		position = 1
+	)
+	default ReminderStyle reminderStyle()
+	{
+		return ReminderStyle.WORDS;
+	}
+
+	@ConfigItem(
 		keyName = "expiredBoxColor",
 		name = "    Color",
 		description = "The box's fill color",
 		section = remindersSection,
-		position = 1
+		position = 2
 	)
 	default Color expiredBoxColor()
 	{
@@ -97,11 +109,37 @@ public interface ThrallInOneConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "reminderFont",
+		name = "    Font",
+		description = "Game and Game Plain are the game's own fonts, sharpest at 100%, 200% and 300%. Arial (Helvetica on a Mac) stays clean at any size",
+		section = remindersSection,
+		position = 3
+	)
+	default TextFont reminderFont()
+	{
+		return TextFont.GAME;
+	}
+
+	@Range(min = ReminderScale.MIN, max = ReminderScale.MAX)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = ThrallReminderOverlay.SCALE_KEY,
+		name = "    Size",
+		description = "The size of the recast box and the warnings. Holding Alt and dragging a box's edge sets it too",
+		section = remindersSection,
+		position = 4
+	)
+	default int reminderScale()
+	{
+		return ReminderScale.DEFAULT;
+	}
+
+	@ConfigItem(
 		keyName = "recastFlash",
 		name = "Recast Flash",
 		description = "Flash the screen for 2 seconds when it's time to recast",
 		section = remindersSection,
-		position = 2
+		position = 5
 	)
 	default boolean recastFlash()
 	{
@@ -114,7 +152,7 @@ public interface ThrallInOneConfig extends Config
 		name = "    Color",
 		description = "The flash's color. More see-through is softer",
 		section = remindersSection,
-		position = 3
+		position = 6
 	)
 	default Color recastFlashColor()
 	{
@@ -127,7 +165,7 @@ public interface ThrallInOneConfig extends Config
 		name = "Recast Sound",
 		description = "A sound just before your thrall runs out, or when it's time to recast. Picking one plays it",
 		section = remindersSection,
-		position = 4
+		position = 7
 	)
 	default ReminderSound recastSound()
 	{
@@ -141,7 +179,7 @@ public interface ThrallInOneConfig extends Config
 		name = "    Volume",
 		description = "Plays at this volume even with game sounds off",
 		section = remindersSection,
-		position = 5
+		position = 8
 	)
 	default int recastSoundVolume()
 	{
@@ -151,9 +189,10 @@ public interface ThrallInOneConfig extends Config
 	@ConfigItem(
 		keyName = "summonCheck",
 		name = "Spellbook Warning",
-		description = "An amber box when you fight off the Arceuus spellbook, if you had a thrall out in the last 10 minutes",
+		description = "An amber box when you fight off the Arceuus spellbook, if you had a thrall out in the last 10 minutes."
+			+ " Not on Lunar with 96 Magic, which can summon through Spellbook Swap",
 		section = remindersSection,
-		position = 6
+		position = 9
 	)
 	default boolean summonCheck()
 	{
@@ -165,7 +204,7 @@ public interface ThrallInOneConfig extends Config
 		name = "Book of the Dead Warning",
 		description = "An amber box when you fight without the Book of the Dead, if you had a thrall out in the last 10 minutes",
 		section = remindersSection,
-		position = 7
+		position = 10
 	)
 	default boolean bookWarning()
 	{
@@ -179,7 +218,7 @@ public interface ThrallInOneConfig extends Config
 		name = "Notify Me",
 		description = "A RuneLite notification for when you're tabbed out. The cog sets how, and can send it while you play",
 		section = remindersSection,
-		position = 8
+		position = 11
 	)
 	default Notification expiryNotification()
 	{
@@ -344,14 +383,26 @@ public interface ThrallInOneConfig extends Config
 		return true;
 	}
 
+	@ConfigItem(
+		keyName = "timerFont",
+		name = "    Font",
+		description = "Game and Game Plain are the game's own fonts, sharpest at multiples of 16. Arial (Helvetica on a Mac) stays clean at any size",
+		section = timerSection,
+		position = 1
+	)
+	default TextFont timerFont()
+	{
+		return TextFont.GAME;
+	}
+
 	@Range(min = ThrallTimerOverlay.MIN_FONT_SIZE, max = ThrallTimerOverlay.MAX_FONT_SIZE)
 	@Units(Units.PIXELS)
 	@ConfigItem(
 		keyName = "timerFontSize",
 		name = "    Text Size",
-		description = "16 matches the game's text. Multiples of 16 stay sharpest",
+		description = "16 matches the game's text. Multiples of 16 keep the game fonts sharpest",
 		section = timerSection,
-		position = 1
+		position = 2
 	)
 	default int timerFontSize()
 	{
@@ -363,7 +414,7 @@ public interface ThrallInOneConfig extends Config
 		name = "    Color",
 		description = "The timer's normal color",
 		section = timerSection,
-		position = 2
+		position = 3
 	)
 	default Color timerColor()
 	{
@@ -377,7 +428,7 @@ public interface ThrallInOneConfig extends Config
 		name = "    Warn At",
 		description = "Switch to the warning color with this many seconds left",
 		section = timerSection,
-		position = 3
+		position = 4
 	)
 	default int timerWarnSeconds()
 	{
@@ -389,7 +440,7 @@ public interface ThrallInOneConfig extends Config
 		name = "    Warning Color",
 		description = "The timer's color from Warn At onwards",
 		section = timerSection,
-		position = 4
+		position = 5
 	)
 	default Color timerWarnColor()
 	{
@@ -451,7 +502,7 @@ public interface ThrallInOneConfig extends Config
 		keyName = "castsWarnBelow",
 		name = "Warn Below",
 		description = "Warns in game and in the sidebar when you have fewer casts than this,"
-			+ " on the Arceuus spellbook with the Book of the Dead. 0 turns it off",
+			+ " with the Book of the Dead, on the Arceuus spellbook or on Lunar with 96 Magic. 0 turns it off",
 		section = castsSection,
 		position = 0
 	)

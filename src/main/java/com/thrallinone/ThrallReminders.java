@@ -13,6 +13,7 @@ import net.runelite.api.GameState;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
+import net.runelite.api.Skill;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameStateChanged;
@@ -29,6 +30,7 @@ import net.runelite.client.events.ConfigChanged;
 /**
  * Reminders: our thrall ran out and we're fighting without one, and
  * (optional) we couldn't summon another because we're on the wrong spellbook
+ * (not Arceuus, nor Lunar with 96 Magic for Spellbook Swap: {@link Spellbooks})
  * or don't have the Book of the Dead; those two show only in fights within
  * 10 minutes of having a thrall out. The casts warning ({@link RuneWarning},
  * no setting of its own) is different: it shows whenever {@link ThrallCasts}
@@ -52,8 +54,6 @@ public class ThrallReminders
 {
 	/** The can't-summon warnings show in fights up to this long after our last thrall (10 minutes). */
 	private static final int RECENT_USE_TICKS = 1000;
-	/** {@link VarbitID#SPELLBOOK} on the Arceuus spellbook (no gameval names its values). */
-	static final int ARCEUUS_SPELLBOOK = 3;
 	/** How long a preview from the sidebar shows. */
 	static final long PREVIEW_MILLIS = 10_000;
 	/** Hits landing this soon after we die don't start a new fight. */
@@ -114,6 +114,8 @@ public class ThrallReminders
 	@Nullable
 	private volatile PreviewReminder preview;
 	private volatile long previewUntil;
+	/** Developer mode's Keep Showing ({@link #keepPreview}). */
+	private volatile boolean previewKept;
 
 	@Inject
 	ThrallReminders(Client client, ThrallTracker tracker, ThrallTimer timer,
@@ -162,6 +164,12 @@ public class ThrallReminders
 				&& expiredTick >= 0 && !thrallOut() && isInCombat() && canSummonHere() && runes != RuneWarning.OUT;
 	}
 
+	/** Tick our thrall last counted as expired (ran out or left behind), or -1 once recast. For the session recorder. */
+	int getExpiredTick()
+	{
+		return expiredTick;
+	}
+
 	/** Client thread. */
 	void setRuneWarning(RuneWarning runes)
 	{
@@ -193,8 +201,9 @@ public class ThrallReminders
 	/**
 	 * The casts warning's words, or null while it isn't showing. Unlike the
 	 * two warnings above it doesn't wait for a fight or a recent thrall: it
-	 * mirrors the sidebar's warning, so a player sees it at the bank, in time
-	 * to restock. Only Warn Below 0 turns it off: Recast Box Off doesn't, as
+	 * mirrors the sidebar's warning, so a player sees it before heading out.
+	 * One already showing stays at the bank; a new one waits until the bank
+	 * closes ({@link RuneWarningGate}). Only Warn Below 0 turns it off: Recast Box Off doesn't, as
 	 * this is the low-runes alert, not a recast reminder. Unlike the rest it
 	 * also shows where thralls can't be summoned: banks and lobbies are often
 	 * such places (a learned no-summon region, 16470, once showed the sidebar
@@ -232,6 +241,18 @@ public class ThrallReminders
 		{
 			alert();
 			playSound();
+		}
+	}
+
+	/**
+	 * Keeps a preview that is showing up for another {@link #PREVIEW_MILLIS},
+	 * while the boxes are being resized. Draw thread.
+	 */
+	void holdPreview()
+	{
+		if (preview != null && System.currentTimeMillis() < previewUntil)
+		{
+			previewUntil = System.currentTimeMillis() + PREVIEW_MILLIS;
 		}
 	}
 
@@ -304,7 +325,21 @@ public class ThrallReminders
 	private boolean previewing(PreviewReminder reminder)
 	{
 		PreviewReminder shown = preview;
-		return shown != null && shown.shows(reminder) && System.currentTimeMillis() < previewUntil;
+		return shown != null && shown.shows(reminder) && (previewKept || System.currentTimeMillis() < previewUntil);
+	}
+
+	/**
+	 * Developer mode's Keep Showing: while on, a preview stays up until it's
+	 * turned off, so the boxes can be resized and restyled without pressing
+	 * the button again. Turning it off ends the preview. Any thread.
+	 */
+	void keepPreview(boolean keep)
+	{
+		previewKept = keep;
+		if (!keep)
+		{
+			previewUntil = System.currentTimeMillis();
+		}
 	}
 
 	/**
@@ -479,7 +514,9 @@ public class ThrallReminders
 			}
 		}
 
-		wrongSpellbook = config.summonCheck() && client.getVarbitValue(VarbitID.SPELLBOOK) != ARCEUUS_SPELLBOOK;
+		// Lunar with 96 Magic can still recast, through Spellbook Swap.
+		wrongSpellbook = config.summonCheck()
+			&& !Spellbooks.canSummonFrom(client.getVarbitValue(VarbitID.SPELLBOOK), client.getRealSkillLevel(Skill.MAGIC));
 		missingBook = config.bookWarning() && !contains(InventoryID.WORN) && !contains(InventoryID.INV);
 	}
 
