@@ -1,15 +1,20 @@
 package com.thrallinone;
 
+import com.google.common.collect.ImmutableSet;
+import java.awt.Color;
+import java.util.Set;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.events.ActorDeath;
+import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.HitsplatApplied;
@@ -19,19 +24,27 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.Notifier;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 
 /**
  * Reminders: our thrall ran out and we're fighting without one, and
  * (optional) we couldn't summon another because we're on the wrong spellbook
  * or don't have the Book of the Dead; those two show only in fights within
- * 10 minutes of having a thrall out. We count as fighting for the configured
+ * 10 minutes of having a thrall out. The casts warning ({@link RuneWarning},
+ * no setting of its own) is different: it shows whenever {@link ThrallCasts}
+ * raises it, fighting or not, as the sidebar does, whatever Recast Box is set
+ * to; out of runes also takes the recast box's place, since there is nothing
+ * to recast with. We count as fighting for the configured
  * timeout after any hitsplat on us or by us, and while we're attacking an NPC
- * with a combat level; dying or leaving a raid ends the fight. The expiry notification fires once per expiry: when
+ * with a combat level; dying or leaving a raid ends it. The expiry notification fires once per expiry: when
  * the thrall runs out mid-fight, or when we next start fighting without one.
  * A thrall left behind in another instance ({@link ThrallTracker#isLeftBehind})
- * counts as expired, though the varbit stays on. None of these show where a thrall can't be summoned ({@link NoSummonTracker});
+ * counts as expired, though the varbit stays on. None of these, bar the casts warning, show where a thrall can't be summoned ({@link NoSummonTracker});
  * an expiry notification held back there fires once we fight somewhere else.
- * These only show information; nothing is cast for you.
+ * The optional Recast Flash comes with the expiry notification (Notify Me).
+ * The optional Recast Sound plays once per thrall: a second ahead of the timer running out while
+ * we fight, or else with the expiry notification. These only show
+ * information; nothing is cast for you.
  */
 @Slf4j
 @Singleton
@@ -45,12 +58,29 @@ public class ThrallReminders
 	static final long PREVIEW_MILLIS = 10_000;
 	/** Hits landing this soon after we die don't start a new fight. */
 	private static final int DEATH_GRACE_TICKS = 3;
+	/** One flash: on and off every 0.8 s for 2 s, like RuneLite's own "Flash 2 s". */
+	static final long FLASH_MILLIS = 2000;
+	private static final long FLASH_PERIOD_MILLIS = 800;
+	/**
+	 * Recast Sound plays this many ticks before the thrall runs out
+	 * (1.2 s, as the timer shows "1s"): early enough to recast without a gap.
+	 */
+	private static final int SOUND_LEAD_TICKS = 2;
+	/** The casts warning's box. Both say "Thrall", so the box explains itself to a player who forgot the plugin. */
+	private static final String NO_RUNES_TEXT = "No Thrall Runes";
+	private static final String LOW_RUNES_TEXT = "Low on Thrall Runes";
+	/** Changing one of these plays Recast Sound. */
+	private static final Set<String> SOUND_KEYS = ImmutableSet.of("recastSound", "recastSoundVolume");
+	/** The sound test waits this long after the last change to its setting. */
+	private static final long SOUND_TEST_SETTLE_MILLIS = 300;
 
 	private final Client client;
 	private final ThrallTracker tracker;
+	private final ThrallTimer timer;
 	private final ThrallInOneConfig config;
 	private final Notifier notifier;
 	private final NoSummonTracker noSummon;
+	private final ThrallSounds sounds;
 
 	/** The resurrection varbit; {@link #thrallOut()} also allows for a thrall left behind. */
 	private boolean active;
@@ -68,6 +98,17 @@ public class ThrallReminders
 
 	private boolean wrongSpellbook;
 	private boolean missingBook;
+	/** The casts warning; {@link ThrallCasts} sets it as it counts. */
+	private RuneWarning runes = RuneWarning.NONE;
+
+	/** The Sound has played for the current thrall (the one from our last cast). */
+	private boolean soundPlayed;
+	/** Our last cast tick when {@link #soundPlayed} was last cleared: a new cast clears it again. */
+	private int soundCastSeen = -1;
+	/** When the Flash started, or -1. Read by the flash overlay. */
+	private volatile long flashStart = -1;
+	/** When to play the sound test for a changed Recast Sound setting, or -1. */
+	private volatile long soundTestAt = -1;
 
 	/** The reminder a sidebar preview button is showing, until {@link #previewUntil}. */
 	@Nullable
@@ -75,14 +116,16 @@ public class ThrallReminders
 	private volatile long previewUntil;
 
 	@Inject
-	ThrallReminders(Client client, ThrallTracker tracker, ThrallInOneConfig config, Notifier notifier,
-		NoSummonTracker noSummon)
+	ThrallReminders(Client client, ThrallTracker tracker, ThrallTimer timer,
+		ThrallInOneConfig config, Notifier notifier, NoSummonTracker noSummon, ThrallSounds sounds)
 	{
 		this.client = client;
 		this.tracker = tracker;
+		this.timer = timer;
 		this.config = config;
 		this.notifier = notifier;
 		this.noSummon = noSummon;
+		this.sounds = sounds;
 	}
 
 	void reset()
@@ -98,6 +141,9 @@ public class ThrallReminders
 		raid = null;
 		wrongSpellbook = false;
 		missingBook = false;
+		soundPlayed = false;
+		soundCastSeen = tracker.getLastCastTick();
+		flashStart = -1;
 	}
 
 	public boolean isInCombat()
@@ -105,17 +151,27 @@ public class ThrallReminders
 		return lastCombatTick >= 0 && client.getTickCount() - lastCombatTick <= Fight.secondsToTicks(config.combatTimeoutSeconds());
 	}
 
-	/** Our thrall ran out during a fight and we haven't summoned another yet (or it's being previewed). */
+	/**
+	 * Our thrall ran out during a fight and we haven't summoned another yet
+	 * (or it's being previewed). Not while the No Thrall Runes box stands in for it.
+	 */
 	public boolean showExpired()
 	{
 		return previewing(PreviewReminder.RECAST)
-			|| config.remindersEnabled() && config.recastBox() != RecastBox.OFF
-				&& expiredTick >= 0 && !thrallOut() && isInCombat() && canSummonHere();
+			|| config.recastBox() != RecastBox.OFF
+				&& expiredTick >= 0 && !thrallOut() && isInCombat() && canSummonHere() && runes != RuneWarning.OUT;
+	}
+
+	/** Client thread. */
+	void setRuneWarning(RuneWarning runes)
+	{
+		this.runes = runes;
 	}
 
 	/**
 	 * Our thrall is out: the varbit is on and we didn't leave it behind in
 	 * another instance, where the varbit can stay on long after it's gone.
+	 * Left behind, it counts as expired.
 	 */
 	private boolean thrallOut()
 	{
@@ -125,19 +181,48 @@ public class ThrallReminders
 	public boolean showWrongSpellbook()
 	{
 		return previewing(PreviewReminder.SPELLBOOK)
-			|| config.remindersEnabled() && config.summonCheck() && wrongSpellbook && warningApplies();
+			|| config.summonCheck() && wrongSpellbook && warningApplies();
 	}
 
 	public boolean showMissingBook()
 	{
 		return previewing(PreviewReminder.BOOK)
-			|| config.remindersEnabled() && config.bookWarning() && missingBook && warningApplies();
+			|| config.bookWarning() && missingBook && warningApplies();
+	}
+
+	/**
+	 * The casts warning's words, or null while it isn't showing. Unlike the
+	 * two warnings above it doesn't wait for a fight or a recent thrall: it
+	 * mirrors the sidebar's warning, so a player sees it at the bank, in time
+	 * to restock. Only Warn Below 0 turns it off: Recast Box Off doesn't, as
+	 * this is the low-runes alert, not a recast reminder. Unlike the rest it
+	 * also shows where thralls can't be summoned: banks and lobbies are often
+	 * such places (a learned no-summon region, 16470, once showed the sidebar
+	 * warning and no box), and that is where a player restocks.
+	 */
+	@Nullable
+	public String runeWarningText()
+	{
+		if (preview == PreviewReminder.RUNES && previewing(PreviewReminder.RUNES))
+		{
+			return NO_RUNES_TEXT;
+		}
+		// All shows the Recast box too, which play only shows beside the low warning.
+		if (previewing(PreviewReminder.RUNES))
+		{
+			return LOW_RUNES_TEXT;
+		}
+		if (runes == RuneWarning.NONE)
+		{
+			return null;
+		}
+		return runes == RuneWarning.OUT ? NO_RUNES_TEXT : LOW_RUNES_TEXT;
 	}
 
 	/**
 	 * Show a reminder for {@link #PREVIEW_MILLIS}, ignoring the reminder
-	 * settings; the recast box (and All) also sends the expiry notification.
-	 * Client thread.
+	 * settings; the recast box (and All) also sends Notify Me, Recast Flash
+	 * and Recast Sound, as they're set. Client thread.
 	 */
 	void preview(PreviewReminder reminder)
 	{
@@ -145,7 +230,74 @@ public class ThrallReminders
 		previewUntil = System.currentTimeMillis() + PREVIEW_MILLIS;
 		if (reminder.shows(PreviewReminder.RECAST))
 		{
-			notifier.notify(config.expiryNotification(), "Your thrall has expired");
+			alert();
+			playSound();
+		}
+	}
+
+	/** Notify Me, and Recast Flash if it's on. */
+	private void alert()
+	{
+		// Also sent when a fight starts without a thrall, so not "expired".
+		notifier.notify(config.expiryNotification(),
+			runes == RuneWarning.OUT ? "Out of runes for your thrall" : "Recast your thrall");
+		if (config.recastFlash())
+		{
+			flashStart = System.currentTimeMillis();
+		}
+	}
+
+	/** Recast Sound, unless it's Off. Client thread. */
+	private void playSound()
+	{
+		sounds.playReminder(config.recastSound(), config.recastSoundVolume());
+	}
+
+	/** The Flash's color this frame, or null when it isn't showing (or is between flashes). */
+	@Nullable
+	Color flashColor()
+	{
+		long start = flashStart;
+		if (start < 0)
+		{
+			return null;
+		}
+		long since = System.currentTimeMillis() - start;
+		if (since < 0 || since >= FLASH_MILLIS || !config.recastFlash())
+		{
+			flashStart = -1;
+			return null;
+		}
+		return since % FLASH_PERIOD_MILLIS < FLASH_PERIOD_MILLIS / 2 ? config.recastFlashColor() : null;
+	}
+
+	/**
+	 * Picking a Recast Sound or changing its volume plays it, so players can
+	 * hear what they chose. Played once the setting has stopped changing for
+	 * {@link #SOUND_TEST_SETTLE_MILLIS}, so holding the volume arrow doesn't
+	 * stack a sound per step.
+	 */
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if (ThrallInOneConfig.GROUP.equals(event.getGroup()) && SOUND_KEYS.contains(event.getKey()))
+		{
+			soundTestAt = System.currentTimeMillis() + SOUND_TEST_SETTLE_MILLIS;
+		}
+	}
+
+	/** Play the sound test once its setting has settled. Client thread, every client tick. */
+	@Subscribe
+	public void onClientTick(ClientTick event)
+	{
+		long due = soundTestAt;
+		if (due >= 0 && System.currentTimeMillis() >= due)
+		{
+			soundTestAt = -1;
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				playSound();
+			}
 		}
 	}
 
@@ -172,10 +324,10 @@ public class ThrallReminders
 		return lastThrallTick >= 0 && sinceThrall >= 0 && sinceThrall <= RECENT_USE_TICKS;
 	}
 
-	/** False where thralls can't be summoned (and the setting to stay quiet there is on). */
+	/** False where thralls can't be summoned: reminders always stay quiet there. */
 	private boolean canSummonHere()
 	{
-		return !config.quietWhereNoSummon() || !noSummon.isNoSummonHere();
+		return !noSummon.isNoSummonHere();
 	}
 
 	@Subscribe
@@ -292,15 +444,38 @@ public class ThrallReminders
 			lastCombatTick = tick;
 		}
 
+		// A new cast is a new thrall, with its own Sound to come.
+		int castTick = tracker.getLastCastTick();
+		if (castTick != soundCastSeen)
+		{
+			soundCastSeen = castTick;
+			soundPlayed = false;
+		}
+
+		// Recast Sound, a second ahead of the timer running out while we fight.
+		if (!soundPlayed && config.recastSound() != ReminderSound.OFF
+			&& thrallOut() && isInCombat() && canSummonHere())
+		{
+			int remaining = timer.getRemainingTicks();
+			if (remaining > 0 && remaining <= SOUND_LEAD_TICKS)
+			{
+				soundPlayed = true;
+				log.debug("Reminder sound at tick {}, {} ticks before the expiry", tick, remaining);
+				playSound();
+			}
+		}
+
 		// Once per expiry, as soon as we're fighting without a thrall somewhere we could summon one.
-		// With reminders off it still counts as sent, so turning them back on mid-fight doesn't fire a stale one.
 		if (expiredTick >= 0 && !thrallOut() && !expiryNotified && isInCombat() && canSummonHere())
 		{
 			expiryNotified = true;
-			if (config.remindersEnabled())
+			log.debug("Expiry alert at tick {}, {} ticks after the expiry", tick, tick - expiredTick);
+			alert();
+			// Unless it already played ahead of the expiry.
+			if (!soundPlayed)
 			{
-				log.debug("Expiry notification at tick {}, {} ticks after the expiry", tick, tick - expiredTick);
-				notifier.notify(config.expiryNotification(), "Your thrall has expired");
+				soundPlayed = true;
+				playSound();
 			}
 		}
 
