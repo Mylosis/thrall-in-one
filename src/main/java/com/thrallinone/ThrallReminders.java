@@ -38,7 +38,8 @@ import net.runelite.client.events.ConfigChanged;
  * to; out of runes also takes the recast box's place, since there is nothing
  * to recast with. We count as fighting for the configured
  * timeout after any hitsplat on us or by us, and while we're attacking an NPC
- * with a combat level; dying or leaving a raid ends it. The expiry notification fires once per expiry: when
+ * with a combat level; a TFA boss starting starts one, and dying or leaving a
+ * raid ends it. The expiry notification fires once per expiry: when
  * the thrall runs out mid-fight, or when we next start fighting without one.
  * A thrall left behind in another instance ({@link ThrallTracker#isLeftBehind})
  * counts as expired, though the varbit stays on. None of these, bar the casts warning, show where a thrall can't be summoned ({@link NoSummonTracker});
@@ -80,12 +81,17 @@ public class ThrallReminders
 	private final ThrallInOneConfig config;
 	private final Notifier notifier;
 	private final NoSummonTracker noSummon;
+	private final TfaHelper tfaHelper;
 	private final ThrallSounds sounds;
 
 	/** The resurrection varbit; {@link #thrallOut()} also allows for a thrall left behind. */
 	private boolean active;
 	/** The tracker's last left-behind tick already counted as an expiry. */
 	private int leftBehindSeen = -1;
+	/** TFA had our thrall stranded last tick ({@link TfaHelper#isStranded}). */
+	private boolean strandedSeen;
+	/** The last TFA boss start already counted as the start of a fight. */
+	private int bossStartSeen = -1;
 	private boolean expiryCheckPending;
 	private int lastCombatTick = -1;
 	private int expiredTick = -1;
@@ -119,7 +125,7 @@ public class ThrallReminders
 
 	@Inject
 	ThrallReminders(Client client, ThrallTracker tracker, ThrallTimer timer,
-		ThrallInOneConfig config, Notifier notifier, NoSummonTracker noSummon, ThrallSounds sounds)
+		ThrallInOneConfig config, Notifier notifier, NoSummonTracker noSummon, TfaHelper tfaHelper, ThrallSounds sounds)
 	{
 		this.client = client;
 		this.tracker = tracker;
@@ -127,6 +133,7 @@ public class ThrallReminders
 		this.config = config;
 		this.notifier = notifier;
 		this.noSummon = noSummon;
+		this.tfaHelper = tfaHelper;
 		this.sounds = sounds;
 	}
 
@@ -134,6 +141,8 @@ public class ThrallReminders
 	{
 		active = client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_ACTIVE) != 0;
 		leftBehindSeen = -1;
+		strandedSeen = false;
+		bossStartSeen = -1;
 		expiryCheckPending = false;
 		lastCombatTick = -1;
 		expiredTick = -1;
@@ -164,7 +173,7 @@ public class ThrallReminders
 				&& expiredTick >= 0 && !thrallOut() && isInCombat() && canSummonHere() && runes != RuneWarning.OUT;
 	}
 
-	/** Tick our thrall last counted as expired (ran out or left behind), or -1 once recast. For the session recorder. */
+	/** Tick our thrall last counted as expired (ran out, left behind or stranded), or -1 once recast. For the session recorder. */
 	int getExpiredTick()
 	{
 		return expiredTick;
@@ -177,13 +186,12 @@ public class ThrallReminders
 	}
 
 	/**
-	 * Our thrall is out: the varbit is on and we didn't leave it behind in
-	 * another instance, where the varbit can stay on long after it's gone.
-	 * Left behind, it counts as expired.
+	 * Our thrall is out: the varbit is on, and it isn't left behind in another
+	 * instance or stranded at TFA ({@link TfaHelper}), which count as expired.
 	 */
 	private boolean thrallOut()
 	{
-		return active && !tracker.isLeftBehind();
+		return active && !tracker.isLeftBehind() && !tfaHelper.isStranded();
 	}
 
 	public boolean showWrongSpellbook()
@@ -454,6 +462,28 @@ public class ThrallReminders
 			}
 		}
 
+		// Stranded at TFA: as good as expired too.
+		boolean stranded = active && tfaHelper.isStranded();
+		if (stranded && !strandedSeen)
+		{
+			lastThrallTick = tick;
+			if (expiredTick < 0)
+			{
+				expiredTick = tick;
+				expiryNotified = false;
+				log.debug("Thrall stranded at TFA at tick {}: counts as expired (in combat: {})", tick, isInCombat());
+			}
+		}
+		else if (!stranded && strandedSeen && active && !tracker.isLeftBehind()
+			&& expiredTick >= 0 && tracker.getLastCastTick() < expiredTick)
+		{
+			// It reached us after all, with no cast: it never really went.
+			log.debug("Thrall no longer stranded at tick {}", tick);
+			expiredTick = -1;
+			soundPlayed = false;
+		}
+		strandedSeen = stranded;
+
 		// Recast since the expiry: our cast graphic shows at once, the varbit
 		// only about 5 ticks later, so don't wait for it to clear the reminder.
 		if (expiredTick >= 0 && tracker.getLastCastTick() >= expiredTick)
@@ -471,6 +501,17 @@ public class ThrallReminders
 			log.debug("Left {} at tick {}; no longer in combat", raid, tick);
 		}
 		raid = raidNow;
+
+		// A TFA boss starting is the start of a fight, before the first hit.
+		int bossStart = tfaHelper.getBossStartTick();
+		if (bossStart >= 0 && bossStart != bossStartSeen)
+		{
+			bossStartSeen = bossStart;
+			if (!justDied(tick) && bossStart > lastCombatTick)
+			{
+				lastCombatTick = bossStart;
+			}
+		}
 
 		Player me = client.getLocalPlayer();
 		Actor target = me == null ? null : me.getInteracting();

@@ -93,6 +93,9 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 	private NoSummonTracker noSummon;
 
 	@Inject
+	private TfaHelper tfaHelper;
+
+	@Inject
 	private RecastGuard recastGuard;
 
 	@Inject
@@ -143,6 +146,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		eventBus.register(damage);
 		eventBus.register(reminders);
 		eventBus.register(noSummon);
+		eventBus.register(tfaHelper);
 		eventBus.register(recastGuard);
 		eventBus.register(casts);
 		eventBus.register(projectiles);
@@ -155,6 +159,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 			damage.reset();
 			reminders.reset();
 			noSummon.reset();
+			tfaHelper.reset();
 			casts.reset();
 			projectiles.reset();
 		});
@@ -254,6 +259,7 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		eventBus.unregister(damage);
 		eventBus.unregister(reminders);
 		eventBus.unregister(noSummon);
+		eventBus.unregister(tfaHelper);
 		eventBus.unregister(recastGuard);
 		eventBus.unregister(casts);
 		eventBus.unregister(projectiles);

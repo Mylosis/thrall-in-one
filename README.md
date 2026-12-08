@@ -24,6 +24,7 @@ It has the reminders you'd expect: a recast prompt when your thrall runs out, an
 - A Recast Thrall box when your thrall runs out mid-fight, and an optional notification for when you're tabbed out.
 - An optional sound just before your thrall runs out (a bell, chime or ping, as loud as you like), and an optional screen flash.
 - Warnings if you're off the Arceuus spellbook or don't have your Book of the Dead, only in fights while you're using thralls. Lunar with 96 Magic counts as Arceuus, since Spellbook Swap can summon from it.
+- In The Fractured Archive, a thrall left behind in another Ocellus quadrant or outside a boss arena counts as gone, so you're reminded to recast.
 - Stays quiet in places thralls can't be summoned.
 - Make the boxes any size, pick their font, or show them as a row of icons.
 
@@ -52,6 +53,9 @@ Other plugins that hide, highlight or track thralls may not work well alongside 
 
 ## Changelog
 
+- **1.4.0:**
+  - TFA reminders: a thrall left behind in another of Ocellus's quadrants, or outside a boss arena, now counts as gone, so you're reminded to recast.
+  - If your thrall ran out between TFA rooms, you're reminded as the boss starts, before your first hit.
 - **1.3.1:**
   - Resize the recast box and warnings: hold Alt and drag a box's edge, or set Reminders > Size.
   - Show them as a row of icons instead of words (Reminders > Show As). Hover an icon for its words.

@@ -17,6 +17,11 @@ final class UpdateNotice
 {
 	/** Newest first; ids go up by one per notice. */
 	static final List<Notice> NOTICES = Collections.unmodifiableList(Arrays.asList(
+		new Notice(3, "1.4.0", "Smarter recast reminders in TFA",
+			new Note("TFA Reminders", "A thrall left behind in another of Ocellus's quadrants, or outside a boss"
+				+ " arena, now counts as gone, so you're reminded to recast."),
+			new Note("TFA Reminders", "If your thrall ran out between rooms, you're reminded as the boss starts,"
+				+ " before your first hit.")),
 		new Notice(2, "1.3.1", "Resizable reminders, icons and fonts",
 			new Note("Reminders > Size", "Makes the recast box and warnings bigger or smaller. Holding Alt and"
 				+ " dragging a box's edge works too."),

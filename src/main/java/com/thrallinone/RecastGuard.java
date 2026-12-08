@@ -24,8 +24,8 @@ import net.runelite.client.eventbus.Subscribe;
  * only swallowed. Dim + Block with a Dim Amount of 0 blocks without dimming.
  *
  * <p>"Out" is the tracker's: our thrall from the spawn tick, then while the
- * varbit is on, but not once it's left behind in another instance, where
- * the varbit can stay on and recasting is the point.
+ * varbit is on, but not once it's left behind in another instance or
+ * stranded at TFA, where the varbit can stay on and recasting is the point.
  *
  * <p>Recast Window (2 s by default): the guard lifts that long before the
  * thrall runs out, by the plugin's own count (the on-screen Timer can be
@@ -52,6 +52,7 @@ public class RecastGuard
 	private final Client client;
 	private final ThrallInOneConfig config;
 	private final ThrallTracker tracker;
+	private final TfaHelper tfaHelper;
 	private final ThrallTimer timer;
 
 	/** The right-click menu was open, so the next click is a choice from it, not a left-click. */
@@ -62,11 +63,12 @@ public class RecastGuard
 	private int dimmed;
 
 	@Inject
-	RecastGuard(Client client, ThrallInOneConfig config, ThrallTracker tracker, ThrallTimer timer)
+	RecastGuard(Client client, ThrallInOneConfig config, ThrallTracker tracker, TfaHelper tfaHelper, ThrallTimer timer)
 	{
 		this.client = client;
 		this.config = config;
 		this.tracker = tracker;
+		this.tfaHelper = tfaHelper;
 		this.timer = timer;
 	}
 
@@ -87,7 +89,7 @@ public class RecastGuard
 		{
 			return false;
 		}
-		return config.recastGuard() != RecastGuardMode.OFF && !tracker.isLeftBehind()
+		return config.recastGuard() != RecastGuardMode.OFF && !tracker.isLeftBehind() && !tfaHelper.isStranded()
 			&& !inRecastWindow(timer.getRemainingTicks(), windowTicks(config.recastGuardWindow()));
 	}
 
