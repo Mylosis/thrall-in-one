@@ -25,10 +25,13 @@ import net.runelite.api.events.AnimationChanged;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GraphicChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.gameval.AnimationID;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.eventbus.Subscribe;
@@ -40,7 +43,11 @@ import net.runelite.client.eventbus.Subscribe;
  * <p>The main signal is our own cast: the Resurrect cast graphic on our
  * player and the thrall's spawn arrive in the same tick, so the thrall is
  * claimed before it is first drawn, and the resurrection varbit (on about
- * five ticks later) confirms it. If that is missed, the varbit says we have a
+ * five ticks later) confirms it. When another graphic on us hides the cast
+ * graphic, the cast animation stands in for it ({@link OwnCast}). A recast
+ * while a thrall of ours is left behind in another room doesn't turn the
+ * varbit on again, so there the cast is the only sign of the new thrall.
+ * If that is missed, the varbit says we have a
  * thrall out but not which NPC it is, and every tick looks for ours (see
  * {@link ThrallClaim} for those rules). The claim is dropped the
  * moment the varbit clears, the NPC despawns, or the NPC is no longer in the
@@ -67,10 +74,20 @@ public class ThrallTracker
 		SpotanimID.RESURRECT_GHOST_CAST_SPOTANIM, ThrallType.MAGIC,
 		SpotanimID.RESURRECT_SKELETON_CAST_SPOTANIM, ThrallType.RANGED,
 		SpotanimID.RESURRECT_ZOMBIE_CAST_SPOTANIM, ThrallType.MELEE);
+	/** The Resurrect spells, by spellbook widget, and the thrall type each raises. */
+	private static final Map<Integer, ThrallType> CAST_SPELLS = ImmutableMap.<Integer, ThrallType>builder()
+		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_GHOST, ThrallType.MAGIC)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_GHOST, ThrallType.MAGIC)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST, ThrallType.MAGIC)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_SKELETON, ThrallType.RANGED)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_SKELETON, ThrallType.RANGED)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON, ThrallType.RANGED)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_ZOMBIE, ThrallType.MELEE)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_ZOMBIE, ThrallType.MELEE)
+		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_ZOMBIE, ThrallType.MELEE)
+		.build();
 	/** A thrall spawning this many ticks after our cast graphic can be ours (measured: same tick). */
 	private static final int MY_CAST_TO_SPAWN_TICKS = 1;
-	/** The resurrect cooldown is longer than this, so a cast graphic seen again sooner is the same cast. */
-	static final int SAME_CAST_TICKS = 10;
 
 	private final Client client;
 	/** For the time left when our thrall is lost (the timer depends on this class, hence the provider). */
@@ -98,10 +115,8 @@ public class ThrallTracker
 	/** Tick the scene last started loading, or -1. */
 	private int loadTick = -1;
 	private int castTick = -1;
-	/** Tick our player last showed a Resurrect cast graphic, and the thrall type it raises. */
-	private int myCastTick = -1;
-	@Nullable
-	private ThrallType myCastType;
+	/** Our latest Resurrect cast, from its graphic or animation, and the thrall type it raises. */
+	private final OwnCast myCast = new OwnCast();
 	/**
 	 * The last claim made from our cast graphic: the tick it was made, the
 	 * cast it came from, and the thrall's spawn tick (relative to that cast)
@@ -159,8 +174,7 @@ public class ThrallTracker
 		varbitOnTick = -1;
 		loadTick = -1;
 		castTick = -1;
-		myCastTick = -1;
-		myCastType = null;
+		myCast.reset();
 		castClaimTick = -1;
 		castClaimCastTick = -1;
 		ownedSpawnTick = -1;
@@ -233,10 +247,10 @@ public class ThrallTracker
 		return owned == null ? -1 : ownedSpawnTick;
 	}
 
-	/** Tick our player last showed a Resurrect cast graphic, or -1. */
+	/** Tick of our latest Resurrect cast (its graphic, or its animation when the graphic was hidden), or -1. */
 	public int getLastCastTick()
 	{
-		return myCastTick;
+		return myCast.getTick();
 	}
 
 	@Subscribe
@@ -271,18 +285,19 @@ public class ThrallTracker
 
 		// In case the graphic's event was missed, look at our graphics now.
 		noteCastGraphic(me);
-		int sinceCast = client.getTickCount() - myCastTick;
-		if (myCastTick >= 0 && sinceCast >= 0 && sinceCast <= MY_CAST_TO_SPAWN_TICKS)
+		int castTick = myCast.getTick();
+		int sinceCast = client.getTickCount() - castTick;
+		if (castTick >= 0 && sinceCast >= 0 && sinceCast <= MY_CAST_TO_SPAWN_TICKS)
 		{
 			if (claimFromCast(npc, me))
 			{
 				return true;
 			}
 			log.debug("Thrall {} spawned {} tick(s) after our cast but wasn't claimed: type {} (cast {}), {} tiles away{}",
-				npc.getIndex(), sinceCast, ThrallType.of(npc.getId()), myCastType,
+				npc.getIndex(), sinceCast, ThrallType.of(npc.getId()), myCast.getType(),
 				distanceFromUs(me, npc.getWorldLocation()), npc == owned ? ", already ours" : "");
 		}
-		else if (myCastTick >= 0 && sinceCast > MY_CAST_TO_SPAWN_TICKS && sinceCast <= SAME_CAST_TICKS)
+		else if (castTick >= 0 && sinceCast > MY_CAST_TO_SPAWN_TICKS && sinceCast <= OwnCast.SAME_CAST_TICKS)
 		{
 			// Ours arriving late would show up here.
 			log.debug("Thrall {} spawned {} ticks after our cast, too late to claim from it", npc.getIndex(), sinceCast);
@@ -304,18 +319,19 @@ public class ThrallTracker
 			return false;
 		}
 		int distance = distanceFromUs(me, npc.getWorldLocation());
-		if (!ThrallClaim.fitsCastAtSpawn(myCastType, ThrallType.of(npc.getId()), distance))
+		if (!ThrallClaim.fitsCastAtSpawn(myCast.getType(), ThrallType.of(npc.getId()), distance))
 		{
 			return false;
 		}
 
 		int tick = client.getTickCount();
+		int castTick = myCast.getTick();
 		Sighting sighting = thralls.get(npc);
 		int spawnTick = sighting == null ? tick : sighting.tick;
-		int spawnOffset = spawnTick - myCastTick;
+		int spawnOffset = spawnTick - castTick;
 		if (owned != null)
 		{
-			if (castClaimCastTick == myCastTick)
+			if (castClaimCastTick == castTick)
 			{
 				if (!ThrallClaim.replacesCastClaim(castClaimSpawnOffset, castClaimDistance, spawnOffset, distance))
 				{
@@ -332,7 +348,7 @@ public class ThrallTracker
 		claim(npc, "your cast");
 		ownedSpawnTick = spawnTick;
 		castClaimTick = tick;
-		castClaimCastTick = myCastTick;
+		castClaimCastTick = castTick;
 		castClaimSpawnOffset = spawnOffset;
 		castClaimDistance = distance;
 		// If the varbit is still on from the thrall being replaced, it won't
@@ -352,16 +368,7 @@ public class ThrallTracker
 
 		if (noteCastGraphic(me))
 		{
-			// In game the graphic arrived just before the spawn in the same
-			// tick; if the order is ever the other way round, the thrall is
-			// already here.
-			for (Map.Entry<NPC, Sighting> entry : new ArrayList<>(thralls.entrySet()))
-			{
-				if (entry.getValue().tick == myCastTick && !rejected.contains(entry.getKey()))
-				{
-					claimFromCast(entry.getKey(), me);
-				}
-			}
+			claimSpawnedWithCast(me);
 			return;
 		}
 
@@ -376,36 +383,71 @@ public class ThrallTracker
 		}
 	}
 
-	/** Record a Resurrect cast graphic on us; true if it is a new cast. */
+	/**
+	 * In game the cast sign arrived just before the spawn in the same tick;
+	 * if the order is ever the other way round, the thrall is already here.
+	 */
+	private void claimSpawnedWithCast(Player me)
+	{
+		int castTick = myCast.getTick();
+		for (Map.Entry<NPC, Sighting> entry : new ArrayList<>(thralls.entrySet()))
+		{
+			if (entry.getValue().tick == castTick && !rejected.contains(entry.getKey()))
+			{
+				claimFromCast(entry.getKey(), me);
+			}
+		}
+	}
+
+	/** Record a Resurrect cast graphic on us; true if it is a new cast (or gives a cast its type). */
 	private boolean noteCastGraphic(Player me)
 	{
 		for (Map.Entry<Integer, ThrallType> cast : CAST_SPOTANIMS.entrySet())
 		{
 			if (me.hasSpotAnim(cast.getKey()))
 			{
-				int tick = client.getTickCount();
-				if (cast.getValue() == myCastType && myCastTick >= 0 && tick - myCastTick < SAME_CAST_TICKS)
+				if (!myCast.graphic(client.getTickCount(), cast.getValue()))
 				{
-					// The same cast's graphic, seen again as another graphic changed
-					// on us; moving the cast tick would widen the claim window.
 					return false;
 				}
-				myCastTick = tick;
-				myCastType = cast.getValue();
-				log.debug("Our resurrect cast graphic {} at tick {}", cast.getKey(), myCastTick);
+				log.debug("Our resurrect cast graphic {} at tick {} (cast tick {})", cast.getKey(), client.getTickCount(), myCast.getTick());
 				return true;
 			}
 		}
 		return false;
 	}
 
+	/** The Resurrect spell's type, for the cast animation that may follow ({@link OwnCast}). */
+	@Subscribe
+	public void onMenuOptionClicked(MenuOptionClicked event)
+	{
+		ThrallType type = CAST_SPELLS.get(event.getMenuEntry().getParam1());
+		if (type != null)
+		{
+			myCast.clicked(client.getTickCount(), type);
+		}
+	}
+
 	@Subscribe
 	public void onAnimationChanged(AnimationChanged event)
 	{
 		Player me = client.getLocalPlayer();
-		if (me != null && event.getActor() == me && me.getAnimation() != -1 && log.isDebugEnabled())
+		if (me == null || event.getActor() != me)
 		{
-			log.debug("Our animation {} at tick {}", me.getAnimation(), client.getTickCount());
+			return;
+		}
+		int animation = me.getAnimation();
+		// Another graphic on us (a teleport on arriving, a boss's hit) can hide
+		// the cast graphic, but not the animation.
+		if (animation == AnimationID.HUMAN_SPELLCAST_RESURRECT && myCast.animation(client.getTickCount()))
+		{
+			log.debug("Our resurrect cast animation at tick {} with no cast graphic seen: type {} from the spell clicked",
+				client.getTickCount(), myCast.getType());
+			claimSpawnedWithCast(me);
+		}
+		else if (animation != -1 && log.isDebugEnabled())
+		{
+			log.debug("Our animation {} at tick {}", animation, client.getTickCount());
 		}
 	}
 
@@ -746,7 +788,7 @@ public class ThrallTracker
 	@Nullable
 	private ThrallType latestCastType()
 	{
-		return ThrallClaim.latestCastType(myCastType, myCastTick, varbitOnTick);
+		return ThrallClaim.latestCastType(myCast.getType(), myCast.getTick(), varbitOnTick);
 	}
 
 	/** When and where a thrall appeared, read the moment we first see it. */
@@ -868,7 +910,7 @@ public class ThrallTracker
 		Actor target = npc.getInteracting();
 		Sighting sighting = thralls.get(npc);
 		log.debug("Thrall {} id={} index={} tick={} castTick={} myCastTick={} varbit={} distance={} otherAsClose={} interacting={}",
-			what, npc.getId(), npc.getIndex(), client.getTickCount(), castTick, myCastTick, active,
+			what, npc.getId(), npc.getIndex(), client.getTickCount(), castTick, myCast.getTick(), active,
 			sighting == null ? -1 : sighting.distance, sighting != null && sighting.otherPlayerAsClose,
 			target == null ? "none" : target == me ? "you" : target.getName());
 	}
