@@ -86,6 +86,60 @@ final class UpdateNotice
 		return enabled && latest > seen && latest > announced;
 	}
 
+	/**
+	 * Developer testing: the last notice seen by a player who updates from
+	 * this version having closed its notes, that is the newest notice for that
+	 * version or an earlier one (0 for a version older than every notice).
+	 * Null if the version isn't numbers and dots ("1.3.0", "1.2").
+	 */
+	@Nullable
+	static Integer seenComingFrom(String version, List<Notice> notices)
+	{
+		int[] from = versionParts(version);
+		if (from == null)
+		{
+			return null;
+		}
+		for (Notice notice : notices)
+		{
+			if (compareVersions(versionParts(notice.getVersion()), from) <= 0)
+			{
+				return notice.getId();
+			}
+		}
+		return 0;
+	}
+
+	@Nullable
+	private static int[] versionParts(String version)
+	{
+		if (!version.matches("\\d{1,6}(\\.\\d{1,6})*"))
+		{
+			return null;
+		}
+		String[] parts = version.split("\\.");
+		int[] numbers = new int[parts.length];
+		for (int i = 0; i < parts.length; i++)
+		{
+			numbers[i] = Integer.parseInt(parts[i]);
+		}
+		return numbers;
+	}
+
+	/** Part by part, a missing part counting as 0 (1.3 is 1.3.0). */
+	private static int compareVersions(int[] a, int[] b)
+	{
+		for (int i = 0; i < Math.max(a.length, b.length); i++)
+		{
+			int difference = Integer.compare(i < a.length ? a[i] : 0, i < b.length ? b[i] : 0);
+			if (difference != 0)
+			{
+				return difference;
+			}
+		}
+		return 0;
+	}
+
 	/** The chat line after the plugin's name, from the newest of the unseen notices. */
 	static String chatText(List<Notice> unseen)
 	{

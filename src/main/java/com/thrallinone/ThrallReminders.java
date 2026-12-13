@@ -38,8 +38,8 @@ import net.runelite.client.events.ConfigChanged;
  * to; out of runes also takes the recast box's place, since there is nothing
  * to recast with. We count as fighting for the configured
  * timeout after any hitsplat on us or by us, and while we're attacking an NPC
- * with a combat level; a TFA boss starting starts one, and dying or leaving a
- * raid ends it. The expiry notification fires once per expiry: when
+ * with a combat level. In TFA only an active challenge counts, starting
+ * before the first hit. The expiry notification fires once per expiry: when
  * the thrall runs out mid-fight, or when we next start fighting without one.
  * A thrall left behind in another instance ({@link ThrallTracker#isLeftBehind})
  * counts as expired, though the varbit stays on. None of these, bar the casts warning, show where a thrall can't be summoned ({@link NoSummonTracker});
@@ -159,7 +159,8 @@ public class ThrallReminders
 
 	public boolean isInCombat()
 	{
-		return lastCombatTick >= 0 && client.getTickCount() - lastCombatTick <= Fight.secondsToTicks(config.combatTimeoutSeconds());
+		return lastCombatTick >= 0 && !tfaHelper.isWaitingForChallenge()
+			&& client.getTickCount() - lastCombatTick <= Fight.secondsToTicks(config.combatTimeoutSeconds());
 	}
 
 	/**
@@ -428,7 +429,8 @@ public class ThrallReminders
 		}
 	}
 
-	@Subscribe
+	// Read this tick's scene loss from ThrallTracker (0) and stranding from TfaHelper (-1).
+	@Subscribe(priority = -2)
 	public void onGameTick(GameTick event)
 	{
 		int tick = client.getTickCount();
@@ -515,7 +517,16 @@ public class ThrallReminders
 
 		Player me = client.getLocalPlayer();
 		Actor target = me == null ? null : me.getInteracting();
-		if (target instanceof NPC && ((NPC) target).getCombatLevel() > 0 && !justDied(tick))
+		if (tfaHelper.isWaitingForChallenge())
+		{
+			// A kill's combat timeout can outlast the walk to the next lectern.
+			lastCombatTick = -1;
+			if (flashStart >= 0 && !previewing(PreviewReminder.RECAST))
+			{
+				flashStart = -1;
+			}
+		}
+		else if (target instanceof NPC && ((NPC) target).getCombatLevel() > 0 && !justDied(tick))
 		{
 			lastCombatTick = tick;
 		}

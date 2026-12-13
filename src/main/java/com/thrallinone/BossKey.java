@@ -49,6 +49,11 @@ final class BossKey
 		return RAIDS.contains(boss);
 	}
 
+	static boolean isTfaRegion(int region)
+	{
+		return TFA_REGIONS.contains(region);
+	}
+
 	/** The raid we are standing in, or null. Client thread. */
 	@Nullable
 	static String current(Client client)
@@ -81,7 +86,7 @@ final class BossKey
 		{
 			return TOA;
 		}
-		if (TFA_REGIONS.contains(templateRegion))
+		if (isTfaRegion(templateRegion))
 		{
 			return TFA;
 		}

@@ -19,8 +19,8 @@ import net.runelite.client.eventbus.Subscribe;
  * twice that once the Master combat achievement rewards are claimed (OSRS
  * wiki, "Thrall"). Measured in game, the resurrection varbit turns on about
  * five ticks after the cast and clears one tick short of the level in ticks
- * later. The countdown runs from the spawn when the tracker claimed the
- * thrall from our cast, then from the varbit, which lands on the same expiry.
+ * later. Use the Magic level at spawn even if it changes before the varbit
+ * turns on, or the varbit stays on through a replacement summon.
  * The varbit clearing ends it exactly, whatever the estimate said.
  *
  * <p>When the plugin starts with a thrall already out, the varbit change was
@@ -48,6 +48,8 @@ public class ThrallTimer
 	private boolean active;
 	private int activeTick = -1;
 	private int endTick = -1;
+	/** Valid while the tracker holds a spawn tick, even if the old thrall expires on that tick. */
+	private int spawnDuration;
 
 	@Inject
 	ThrallTimer(Client client, ThrallTracker tracker, ConfigManager configManager)
@@ -140,13 +142,29 @@ public class ThrallTimer
 		int spawnTick = tracker.getOwnedSpawnTick();
 		if (spawnTick >= 0 && spawnTick > activeTick)
 		{
-			end = spawnTick + SPAWN_TO_VARBIT_TICKS + durationTicks() - 1;
+			end = spawnExpiry(spawnTick, spawnDuration);
 		}
 		if (end < 0)
 		{
 			return -1;
 		}
 		return Math.max(0, end - client.getTickCount());
+	}
+
+	void onSpawn(int spawnTick)
+	{
+		spawnDuration = durationTicks();
+		if (active && spawnTick > activeTick)
+		{
+			// A replacement may never get a new varbit event. Keep its expiry
+			// even if we briefly lose sight of it and reclaim it without a cast.
+			endTick = spawnExpiry(spawnTick, spawnDuration);
+		}
+	}
+
+	static int spawnExpiry(int spawnTick, int duration)
+	{
+		return spawnTick + SPAWN_TO_VARBIT_TICKS + duration - 1;
 	}
 
 	/** How long a thrall cast now lasts, in ticks after the varbit turns on, plus one. */
@@ -175,7 +193,8 @@ public class ThrallTimer
 		if (active)
 		{
 			activeTick = tick;
-			endTick = tick + durationTicks() - 1;
+			int spawnTick = tracker.getOwnedSpawnTick();
+			endTick = tick + (spawnTick >= 0 ? spawnDuration : durationTicks()) - 1;
 
 			NPC owned = tracker.getOwned();
 			if (owned != null)
@@ -184,7 +203,7 @@ public class ThrallTimer
 					(mapClock() + endTick - tick) + ":" + owned.getIndex());
 			}
 			log.debug("Thrall timer started at tick {} ({} ticks after the spawn): expect expiry at tick {}; saved for index {}",
-				tick, tracker.getOwnedSpawnTick() < 0 ? "?" : tick - tracker.getOwnedSpawnTick(), endTick,
+				tick, spawnTick < 0 ? "?" : tick - spawnTick, endTick,
 				owned == null ? "-" : owned.getIndex());
 		}
 		else

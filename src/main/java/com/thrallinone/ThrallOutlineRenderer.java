@@ -46,8 +46,8 @@ import net.runelite.api.coords.LocalPoint;
 
 /**
  * RuneLite's ModelOutlineRenderer (net.runelite.client.ui.overlay.outline,
- * runelite/runelite@99a34069), cut down to actors, with one change: the
- * model's ground pad is not outlined. Every thrall model has a see-through,
+ * runelite/runelite@99a34069), cut down to actors, with a faster outline
+ * queue and the model's ground pad omitted. Every thrall model has a see-through,
  * flat pad about a tile wide under its feet, which the game draws almost
  * invisibly but RuneLite's renderer traces as a square around the thrall.
  * In the game cache the pad stays flat at one height through every frame of
@@ -78,6 +78,8 @@ public class ThrallOutlineRenderer
 		private final double distance;
 		private final int distanceGroupIndex;
 		private final double alphaMultiply;
+		private final boolean expandX;
+		private final boolean expandY;
 	}
 
 	private static final int MAX_OUTLINE_WIDTH = 50;
@@ -202,7 +204,11 @@ public class ThrallOutlineRenderer
 
 					double outerDist = outlineWidth - dist + 0.5;
 					double multipliedAlpha = outerDist < fadedDistance ? outerDist / fadedDistance : 1.0;
-					ps.add(new PixelDistanceGroupIndex(dist, x + y * outlineArrayWidth, multipliedAlpha));
+					// Thrall In One: the queue never reads groups outside the circle.
+					int radiusSquared = outlineWidth * outlineWidth;
+					boolean expandX = (x + 1) * (x + 1) + y * y <= radiusSquared;
+					boolean expandY = x * x + (y + 1) * (y + 1) <= radiusSquared;
+					ps.add(new PixelDistanceGroupIndex(dist, x + y * outlineArrayWidth, multipliedAlpha, expandX, expandY));
 				}
 			}
 			ps.sort(Comparator.comparingDouble(PixelDistanceGroupIndex::getDistance));
@@ -366,7 +372,12 @@ public class ThrallOutlineRenderer
 		}
 
 		int pixelPos1 = (pixelY - croppedY1) * croppedWidth + (x1 - croppedX1);
-		int pixelPos2 = pixelPos1 + x2 - x1;
+		markSpan(visited, pixelPos1, pixelPos1 + x2 - x1);
+	}
+
+	/** Mark a non-empty span of pixels, excluding the end position. */
+	static void markSpan(int[] visited, int pixelPos1, int pixelPos2)
+	{
 		int pixelPosIndex1 = pixelPos1 >> 5;
 		int pixelPosIndex2 = pixelPos2 >> 5;
 		if (pixelPosIndex1 == pixelPosIndex2)
@@ -376,7 +387,11 @@ public class ThrallOutlineRenderer
 		else
 		{
 			visited[pixelPosIndex1] |= -(1 << (pixelPos1 & 31));
-			visited[pixelPosIndex2] |= (1 << (pixelPos2 & 31)) - 1;
+			// Thrall In One: a word-aligned end has no trailing pixels and can be past the buffer.
+			if ((pixelPos2 & 31) != 0)
+			{
+				visited[pixelPosIndex2] |= (1 << (pixelPos2 & 31)) - 1;
+			}
 			for (int i = pixelPosIndex1 + 1; i < pixelPosIndex2; i++)
 			{
 				visited[i] = 0xFFFFFFFF;
@@ -659,6 +674,13 @@ public class ThrallOutlineRenderer
 		}
 	}
 
+	/** Thrall In One: changes between adjacent bits within one word, excluding bit zero and clipped pixels. */
+	static int horizontalEdges(int pixels, int end)
+	{
+		int visible = -1 >>> (32 - end);
+		return (pixels ^ (pixels << 1)) & visible & ~1;
+	}
+
 	/**
 	 * Enqueues pixels that are adjacent above or below the model
 	 * or draws them directly to the clients image buffer.
@@ -723,14 +745,12 @@ public class ThrallOutlineRenderer
 					}
 					else
 					{
-						for (int bit = 0; bit < 32; bit++)
+						// Thrall In One: visit just the changed bits, clearing the lowest one each time.
+						for (int edges = v1 ^ v2; edges != 0; edges &= edges - 1)
 						{
-							int bv1 = (v1 >>> bit) & 1;
+							int bit = Integer.numberOfTrailingZeros(edges);
 							int bv2 = (v2 >>> bit) & 1;
-							if (bv1 != bv2)
-							{
-								enqueueOutlinePixel(outlineArrayWidth, croppedX1 + x + bit, croppedY1 + y - bv2);
-							}
+							enqueueOutlinePixel(outlineArrayWidth, croppedX1 + x + bit, croppedY1 + y - bv2);
 						}
 					}
 				}
@@ -752,9 +772,9 @@ public class ThrallOutlineRenderer
 				if (v != 0 && v != 0xFFFFFFFF)
 				{
 					int end = Math.min(32, clipX2 - croppedX1 - x);
-					int lastBv = v & 1;
 					if (directWrite)
 					{
+						int lastBv = v & 1;
 						// Special case handling outlineWidth == 1 gives a
 						// small but noticeable performance improvement.
 						if (outlineWidth == 1)
@@ -792,14 +812,11 @@ public class ThrallOutlineRenderer
 					}
 					else
 					{
-						for (int bit = 1; bit < end; bit++)
+						for (int edges = horizontalEdges(v, end); edges != 0; edges &= edges - 1)
 						{
+							int bit = Integer.numberOfTrailingZeros(edges);
 							int bv = (v >>> bit) & 1;
-							if (bv != lastBv)
-							{
-								enqueueOutlinePixel(1, croppedX1 + x + bit - bv, croppedY1 + y);
-							}
-							lastBv = bv;
+							enqueueOutlinePixel(1, croppedX1 + x + bit - bv, croppedY1 + y);
 						}
 					}
 				}
@@ -896,19 +913,19 @@ public class ThrallOutlineRenderer
 						= (colorARGB & 0xFF00FF00) + (((dst & 0xFF00FF00) * inverseAlpha) >>> 8) & 0xFF00FF00
 						| (colorARGB & 0x00FF00FF) + (((dst & 0x00FF00FF) * inverseAlpha) >>> 8) & 0x00FF00FF;
 
-					if (x - 1 >= clipX1)
+					if (p.expandX && x - 1 >= clipX1)
 					{
 						enqueueOutlinePixel(nextGroupIndexX, x - 1, y);
 					}
-					if (x + 1 < clipX2)
+					if (p.expandX && x + 1 < clipX2)
 					{
 						enqueueOutlinePixel(nextGroupIndexX, x + 1, y);
 					}
-					if (y - 1 >= clipY1)
+					if (p.expandY && y - 1 >= clipY1)
 					{
 						enqueueOutlinePixel(nextGroupIndexY, x, y - 1);
 					}
-					if (y + 1 < clipY2)
+					if (p.expandY && y + 1 < clipY2)
 					{
 						enqueueOutlinePixel(nextGroupIndexY, x, y + 1);
 					}

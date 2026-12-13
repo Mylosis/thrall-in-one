@@ -164,7 +164,8 @@ class ThrallPanel extends PluginPanel
 		if (developerMode)
 		{
 			// Id "preview" kept, so a box folded before the rename stays folded.
-			FoldingBox previewBox = new FoldingBox("preview", "Dev Tools");
+			String version = System.getProperty("thrallinone.version");
+			FoldingBox previewBox = new FoldingBox("preview", version == null ? "Dev Tools" : "Dev Tools v" + version);
 			previewBox.setContent(devTools.get().content(this::updateNotes));
 			add(previewBox);
 		}

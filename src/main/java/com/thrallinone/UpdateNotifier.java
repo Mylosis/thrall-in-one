@@ -91,7 +91,17 @@ class UpdateNotifier
 	 */
 	void showLatestForTesting()
 	{
-		configManager.setConfiguration(ThrallInOneConfig.GROUP, SEEN_KEY, Math.max(0, UpdateNotice.latest(notices) - 1));
+		showForTesting(Math.max(0, UpdateNotice.latest(notices) - 1));
+	}
+
+	/**
+	 * Developer mode only (::thrallnotes with a version): back to a player who
+	 * last closed notice {@code seen}, so every notice since shows in the box
+	 * and the chat line posts again. Client thread.
+	 */
+	void showForTesting(int seen)
+	{
+		configManager.setConfiguration(ThrallInOneConfig.GROUP, SEEN_KEY, seen);
 		configManager.unsetConfiguration(ThrallInOneConfig.GROUP, ANNOUNCED_KEY);
 		if (client.getGameState() == GameState.LOGGED_IN)
 		{

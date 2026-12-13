@@ -100,12 +100,11 @@ public class ThrallDamage
 		}
 		seenProjectiles.add(projectile);
 
-		if (projectile.getSourceActor() != thrall && !ThrallProjectiles.isThrallProjectile(projectile.getId()))
+		ThrallType type = ThrallType.of(thrall.getId());
+		ThrallType style = ThrallProjectiles.projectileStyle(projectile.getId());
+		if (!ThrallProjectiles.canComeFrom(style, type, style == null && projectile.getSourceActor() == thrall))
 		{
-			// Something else fired from our thrall's tile (us standing on it,
-			// or a cosmetic thrall projectile we don't know yet).
-			log.debug("Projectile {} started at our thrall but isn't a known thrall projectile (source {})",
-				projectile.getId(), projectile.getSourceActor() == null ? "none" : projectile.getSourceActor().getName());
+			log.debug("Projectile {} from our thrall's tile doesn't match our {} thrall", projectile.getId(), type);
 			return;
 		}
 
@@ -117,7 +116,7 @@ public class ThrallDamage
 		int ticksToLand = (projectile.getRemainingCycles() + CYCLES_PER_TICK - 1) / CYCLES_PER_TICK;
 		log.debug("Thrall projectile {} at {} from tick {}, lands about tick {}",
 			projectile.getId(), nameOf(target), tick, tick + ticksToLand);
-		expect(target, ThrallType.of(thrall.getId()), tick, tick + ticksToLand + 1);
+		expect(target, type, tick, tick + ticksToLand + 1);
 	}
 
 	/**

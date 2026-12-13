@@ -3,6 +3,7 @@ package com.thrallinone;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -20,8 +21,8 @@ import net.runelite.client.eventbus.Subscribe;
  * Tells other players' thrall projectiles from our thrall's, so they can be
  * hidden with their thralls. Thrall projectiles don't carry their source NPC
  * (as Pet Pathing and Combat found, and our own logs show), so each one is
- * judged once, when it is fired: a thrall projectile that doesn't start on our
- * thrall's tile is someone else's.
+ * judged once, when it is fired. On a shared tile, the attack style can
+ * still rule out our thrall.
  */
 @Slf4j
 @Singleton
@@ -45,18 +46,26 @@ public class ThrallProjectiles
 	 * imp cosmetics. Read for every projectile in the scene, so a switch: no
 	 * boxing of the id.
 	 */
-	static boolean isThrallProjectile(int id)
+	@Nullable
+	static ThrallType projectileStyle(int id)
 	{
 		switch (id)
 		{
 			case SpotanimID.THRALL_MAGIC_TRAVEL:
-			case SpotanimID.THRALL_RANGED_TRAVEL:
 			case SpotanimID.LEAGUES_6_THRALL_IMP_MAGIC_ATTACK_VFX_PROJANIM:
+				return ThrallType.MAGIC;
+			case SpotanimID.THRALL_RANGED_TRAVEL:
 			case SpotanimID.LEAGUES_6_THRALL_IMP_RANGED_ATTACK_VFX_PROJANIM:
-				return true;
+				return ThrallType.RANGED;
 			default:
-				return false;
+				return null;
 		}
+	}
+
+	/** Keep the tile match if the NPC type is unknown. An unfamiliar cosmetic needs a known source. */
+	static boolean canComeFrom(@Nullable ThrallType projectile, @Nullable ThrallType owned, boolean explicitSource)
+	{
+		return projectile == null ? explicitSource : owned == null || projectile == owned;
 	}
 
 	/** The projectile was fired from the thrall's tile. */
@@ -84,7 +93,8 @@ public class ThrallProjectiles
 	public void onProjectileMoved(ProjectileMoved event)
 	{
 		Projectile projectile = event.getProjectile();
-		if (!isThrallProjectile(projectile.getId()) || !seen.add(projectile))
+		ThrallType style = projectileStyle(projectile.getId());
+		if (style == null || !seen.add(projectile))
 		{
 			return;
 		}
@@ -95,6 +105,11 @@ public class ThrallProjectiles
 			// With no thrall claimed, a projectile from ours would wrongly count as someone else's.
 			log.debug("Thrall projectile {} judged someone else's ({})", projectile.getId(),
 				owned == null ? "no thrall claimed" : "not from our thrall's tile");
+		}
+		else if (!canComeFrom(style, ThrallType.of(owned.getId()), false))
+		{
+			others.add(projectile);
+			log.debug("Thrall projectile {} judged someone else's (different attack style)", projectile.getId());
 		}
 	}
 

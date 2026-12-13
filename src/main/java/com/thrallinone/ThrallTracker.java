@@ -90,7 +90,7 @@ public class ThrallTracker
 	private static final int MY_CAST_TO_SPAWN_TICKS = 1;
 
 	private final Client client;
-	/** For the time left when our thrall is lost (the timer depends on this class, hence the provider). */
+	/** Snapshot the duration at spawn and check time left on loss. The timer depends on this class. */
 	private final Provider<ThrallTimer> timer;
 
 	/** Every thrall in the scene, with when and where it appeared. */
@@ -347,6 +347,7 @@ public class ThrallTracker
 		}
 		claim(npc, "your cast");
 		ownedSpawnTick = spawnTick;
+		timer.get().onSpawn(spawnTick);
 		castClaimTick = tick;
 		castClaimCastTick = castTick;
 		castClaimSpawnOffset = spawnOffset;
@@ -748,7 +749,9 @@ public class ThrallTracker
 			{
 				WorldPoint npcLocation = npc.getWorldLocation();
 				distance = npcLocation.distanceTo(myLocation);
-				otherPlayerAsClose = isOtherPlayerAsClose(me, npc.getWorldView(), npcLocation, distance);
+				// Following us is decisive in this mode, regardless of nearby players.
+				otherPlayerAsClose = mode != ThrallClaim.Mode.INTERACTING_ONLY
+					&& isOtherPlayerAsClose(me, npc.getWorldView(), npcLocation, distance);
 			}
 			candidates.add(new ThrallClaim.Candidate<>(
 				npc,

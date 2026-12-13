@@ -9,6 +9,10 @@ import lombok.Getter;
  */
 final class RoomReminder
 {
+	private static final int TFA_LOBBY = 16470;
+	private int region = -1;
+	private boolean inArchive;
+
 	/** Tick the last boss started, or -1 once it's done. */
 	@Getter
 	private int startTick = -1;
@@ -37,9 +41,33 @@ final class RoomReminder
 		return message.startsWith("Challenge complete: ");
 	}
 
-	void started(int tick)
+	void enter(int templateRegion)
 	{
+		// A wipe or teleport need not send "Challenge complete".
+		if (region != templateRegion)
+		{
+			reset();
+			region = templateRegion;
+			inArchive = BossKey.isTfaRegion(region);
+		}
+	}
+
+	boolean waitingForChallenge()
+	{
+		// The nexus is also the Archive Guardian's arena. A cast doesn't end a challenge.
+		return region == TFA_LOBBY || inArchive && startTick < 0;
+	}
+
+	boolean started(int tick, int templateRegion)
+	{
+		// Chat can arrive before the first GameTick in the new room.
+		enter(templateRegion);
+		if (!inArchive)
+		{
+			return false;
+		}
 		startTick = tick;
+		return true;
 	}
 
 	/** A boss is on and we haven't cast since it started: the only time our thrall can be left outside. */

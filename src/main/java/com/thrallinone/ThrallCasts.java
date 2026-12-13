@@ -267,11 +267,11 @@ public class ThrallCasts
 			dirty = true;
 		}
 
+		boolean updatePanel = dirty;
 		if (dirty)
 		{
 			dirty = false;
 			count();
-			pushToPanel();
 		}
 
 		// The bank only matters while a warning is waiting to come on.
@@ -281,6 +281,10 @@ public class ThrallCasts
 		{
 			warning = shown;
 			reminders.setRuneWarning(shown);
+			updatePanel = true;
+		}
+		if (updatePanel)
+		{
 			pushToPanel();
 		}
 	}
@@ -336,9 +340,15 @@ public class ThrallCasts
 		int magicLevel = client.getRealSkillLevel(Skill.MAGIC);
 		magicSeen = magicLevel;
 		canSummon = book && Spellbooks.canSummonFrom(client.getVarbitValue(VarbitID.SPELLBOOK), magicLevel);
-		castsLeft = CastsCounter.castsLeft(getNextTier(), carried, worn);
-		due = RuneWarning.of(CastsCounter.castsWithCarried(getNextTier(), carried, worn),
-			config.castsWarnBelow(), canSummon);
+		ThrallTier tier = getNextTier();
+		castsLeft = CastsCounter.castsLeft(tier, carried, worn);
+		int warnBelow = config.castsWarnBelow();
+		// Equipping a carried staff or tome can only increase the count.
+		due = RuneWarning.of(castsLeft, warnBelow, canSummon);
+		if (due != RuneWarning.NONE)
+		{
+			due = RuneWarning.of(CastsCounter.castsWithCarried(tier, carried, worn), warnBelow, canSummon);
+		}
 	}
 
 	@Nullable

@@ -91,6 +91,11 @@ public class TfaHelper
 		return room.getStartTick();
 	}
 
+	boolean isWaitingForChallenge()
+	{
+		return room.waitingForChallenge();
+	}
+
 	// After the tracker's own tick handler (priority 0), so our thrall is this tick's.
 	@Subscribe(priority = -1)
 	public void onGameTick(GameTick event)
@@ -105,17 +110,17 @@ public class TfaHelper
 		Player me = client.getLocalPlayer();
 		NPC owned = tracker.getOwned();
 		NPC thrall = tracker.hasActiveThrall() ? owned : null;
-		updateQuadrants(tick, me, thrall);
+		WorldPoint at = me == null ? null : template(me.getLocalLocation());
+		if (at != null)
+		{
+			room.enter(at.getRegionID());
+		}
+		updateQuadrants(tick, at, thrall);
 		updateRoom(tick, me, thrall);
 	}
 
 	private void updateRoom(int tick, @Nullable Player me, @Nullable NPC thrall)
 	{
-		if (room.getStartTick() >= 0 && !BossKey.TFA.equals(BossKey.current(client)))
-		{
-			// Left the raid mid-boss: no "Challenge complete" is coming.
-			room.reset();
-		}
 		if (!room.active(tick, tracker.getLastCastTick()))
 		{
 			roomStranded = false;
@@ -161,9 +166,8 @@ public class TfaHelper
 		return Reach.reachable(maps[plane].getFlags(), fx, fy, tx, ty);
 	}
 
-	private void updateQuadrants(int tick, @Nullable Player me, @Nullable NPC thrall)
+	private void updateQuadrants(int tick, @Nullable WorldPoint at, @Nullable NPC thrall)
 	{
-		WorldPoint at = me == null ? null : template(me.getLocalLocation());
 		if (ocellus == null || at == null || at.getRegionID() != OcellusQuadrant.REGION)
 		{
 			quadrants.reset();
@@ -210,9 +214,8 @@ public class TfaHelper
 		}
 		String message = Text.removeTags(event.getMessage());
 		String boss = RoomReminder.boss(message);
-		if (boss != null && BossKey.TFA.equals(BossKey.current(client)))
+		if (boss != null && room.started(client.getTickCount(), BossKey.templateRegion(client)))
 		{
-			room.started(client.getTickCount());
 			log.debug("Rooms: {} started at tick {}", boss, client.getTickCount());
 		}
 		else if (RoomReminder.isComplete(message))

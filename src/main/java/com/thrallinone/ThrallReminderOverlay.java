@@ -144,6 +144,8 @@ class ThrallReminderOverlay extends Overlay
 		this.client = client;
 		this.tooltipManager = tooltipManager;
 		setPosition(OverlayPosition.ABOVE_CHATBOX_RIGHT);
+		// Stack next to chat before default-priority overlays that reserve space even when hidden.
+		setPriority(PRIORITY_MED);
 		setResizable(true);
 		// RuneLite holds a dragged rectangle to at least this; the default 32 would jump a one-box stack.
 		setMinimumSize(4);

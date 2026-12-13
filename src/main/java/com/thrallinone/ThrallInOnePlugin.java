@@ -120,6 +120,9 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 	@Inject
 	private UpdateNotifier updateNotifier;
 
+	@Inject
+	private PluginChat chat;
+
 	/** The sidebar button: its own 16 x 16 drawing of icon.png, filled to the edges so it reads at that size. */
 	static final BufferedImage NAV_ICON = ImageUtil.loadImageResource(ThrallInOnePlugin.class, "sidebar_icon.png");
 
@@ -302,12 +305,35 @@ public class ThrallInOnePlugin extends Plugin implements RenderCallback
 		{
 			configManager.setConfiguration(ThrallInOneConfig.GROUP, "debugLabels", !config.debugLabels());
 		}
-		// Shows the newest update notes again, as the panel's Update Notes button does.
+		// Shows the newest update notes again, as the panel's Update Notes button does;
+		// "::thrallnotes 1.2.1" shows what a player updating from 1.2.1 sees.
 		else if (developerMode && "thrallnotes".equalsIgnoreCase(event.getCommand()))
 		{
-			updateNotifier.showLatestForTesting();
-			SwingUtilities.invokeLater(this::updateNotes);
+			showNotesForTesting(event.getArguments());
 		}
+	}
+
+	private void showNotesForTesting(String[] arguments)
+	{
+		if (arguments.length == 0)
+		{
+			updateNotifier.showLatestForTesting();
+		}
+		else
+		{
+			Integer seen = arguments.length == 1 ? UpdateNotice.seenComingFrom(arguments[0], UpdateNotice.NOTICES) : null;
+			if (seen == null)
+			{
+				chat.post("Use ::thrallnotes for the newest notes, or ::thrallnotes 1.2.1 for a player updating from 1.2.1.");
+				return;
+			}
+			if (seen >= UpdateNotice.latest(UpdateNotice.NOTICES))
+			{
+				chat.post("No update notes after " + arguments[0] + ".");
+			}
+			updateNotifier.showForTesting(seen);
+		}
+		SwingUtilities.invokeLater(this::updateNotes);
 	}
 
 	@Subscribe
