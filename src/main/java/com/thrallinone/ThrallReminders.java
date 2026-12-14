@@ -212,8 +212,8 @@ public class ThrallReminders
 	 * two warnings above it doesn't wait for a fight or a recent thrall: it
 	 * mirrors the sidebar's warning, so a player sees it before heading out.
 	 * One already showing stays at the bank; a new one waits until the bank
-	 * closes ({@link RuneWarningGate}). Only Warn Below 0 turns it off: Recast Box Off doesn't, as
-	 * this is the low-runes alert, not a recast reminder. Unlike the rest it
+	 * closes ({@link RuneWarningGate}). The checkbox under Casts Remaining
+	 * controls this independently of Recast Box. Unlike the rest it
 	 * also shows where thralls can't be summoned: banks and lobbies are often
 	 * such places (a learned no-summon region, 16470, once showed the sidebar
 	 * warning and no box), and that is where a player restocks.

@@ -8,6 +8,7 @@ import net.runelite.api.NPC;
 import net.runelite.api.Skill;
 import net.runelite.api.WorldView;
 import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -48,8 +49,10 @@ public class ThrallTimer
 	private boolean active;
 	private int activeTick = -1;
 	private int endTick = -1;
+	private int restoredIndex = -1;
 	/** Valid while the tracker holds a spawn tick, even if the old thrall expires on that tick. */
 	private int spawnDuration;
+	private boolean replacementPending;
 
 	@Inject
 	ThrallTimer(Client client, ThrallTracker tracker, ConfigManager configManager)
@@ -61,6 +64,8 @@ public class ThrallTimer
 
 	void reset()
 	{
+		restoredIndex = -1;
+		replacementPending = false;
 		active = client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_ACTIVE) != 0;
 		activeTick = -1;
 		endTick = -1;
@@ -108,7 +113,18 @@ public class ThrallTimer
 			// A different thrall, cast while the plugin was off.
 			return -1;
 		}
-		return remainingUntil(endMapClock, mapClock());
+		int remaining = remainingUntil(endMapClock, mapClock());
+		if (remaining > 0)
+		{
+			restoredIndex = npcIndex;
+		}
+		return remaining;
+	}
+
+	/** Only the countdown resumed at startup can support the pre-toggle claim. */
+	boolean resumedFor(NPC npc)
+	{
+		return active && activeTick < 0 && endTick > client.getTickCount() && restoredIndex == npc.getIndex();
 	}
 
 	/** Ticks from now to an expiry on the map clock, or -1 when it isn't a plausible thrall expiry. */
@@ -151,15 +167,39 @@ public class ThrallTimer
 		return Math.max(0, end - client.getTickCount());
 	}
 
-	void onSpawn(int spawnTick)
+	void onSpawn(int spawnTick, int duration)
 	{
-		spawnDuration = durationTicks();
+		spawnDuration = duration;
 		if (active && spawnTick > activeTick)
 		{
 			// A replacement may never get a new varbit event. Keep its expiry
 			// even if we briefly lose sight of it and reclaim it without a cast.
 			endTick = spawnExpiry(spawnTick, spawnDuration);
+			replacementPending = true;
 		}
+	}
+
+	// Wait for the tracker to settle same-tick claims and reject other players' thralls.
+	@Subscribe(priority = -1)
+	public void onGameTick(GameTick event)
+	{
+		if (!replacementPending)
+		{
+			return;
+		}
+		replacementPending = false;
+		if (client.getLocalPlayer() != null && tracker.getOwnedSpawnTick() > activeTick)
+		{
+			// The map clock has advanced. RuneLite increments the client tick
+			// after GameTick, before a queued plugin restart can read this save.
+			saveExpiry(tracker.getOwned(), client.getTickCount() + 1);
+		}
+	}
+
+	private void saveExpiry(NPC owned, int tickAtMapClock)
+	{
+		configManager.setRSProfileConfiguration(ThrallInOneConfig.GROUP, SAVED_END_KEY,
+			(mapClock() + endTick - tickAtMapClock) + ":" + owned.getIndex());
 	}
 
 	static int spawnExpiry(int spawnTick, int duration)
@@ -168,7 +208,7 @@ public class ThrallTimer
 	}
 
 	/** How long a thrall cast now lasts, in ticks after the varbit turns on, plus one. */
-	private int durationTicks()
+	int durationTicks()
 	{
 		boolean doubled = client.getVarbitValue(VarbitID.CA_TIER_STATUS_MASTER) == CA_TIER_CLAIMED;
 		return client.getBoostedSkillLevel(Skill.MAGIC) * (doubled ? 2 : 1);
@@ -188,6 +228,7 @@ public class ThrallTimer
 			return;
 		}
 		active = nowActive;
+		replacementPending = false;
 
 		int tick = client.getTickCount();
 		if (active)
@@ -199,8 +240,7 @@ public class ThrallTimer
 			NPC owned = tracker.getOwned();
 			if (owned != null)
 			{
-				configManager.setRSProfileConfiguration(ThrallInOneConfig.GROUP, SAVED_END_KEY,
-					(mapClock() + endTick - tick) + ":" + owned.getIndex());
+				saveExpiry(owned, tick);
 			}
 			log.debug("Thrall timer started at tick {} ({} ticks after the spawn): expect expiry at tick {}; saved for index {}",
 				tick, spawnTick < 0 ? "?" : tick - spawnTick, endTick,
@@ -225,6 +265,7 @@ public class ThrallTimer
 		{
 			case LOGIN_SCREEN:
 			case HOPPING:
+				replacementPending = false;
 				active = false;
 				activeTick = -1;
 				endTick = -1;
@@ -232,20 +273,5 @@ public class ThrallTimer
 			default:
 				break;
 		}
-	}
-
-	/**
-	 * Ticks left as whole seconds, rounded to the nearest, so a full cast at
-	 * 99 Magic (99 ticks, 59.4 s) starts at 59 and the last tick shows 1.
-	 */
-	static int seconds(int ticks)
-	{
-		return (ticks * 6 + 5) / 10;
-	}
-
-	/** "59s": seconds only, as the timer shows them. */
-	static String format(int ticks)
-	{
-		return seconds(ticks) + "s";
 	}
 }

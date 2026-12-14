@@ -132,13 +132,6 @@ public class ThrallFights
 		return tracker.hasActiveThrall() || tracker.getOwned() != null;
 	}
 
-	@Nullable
-	private ThrallTier ownedTier()
-	{
-		NPC owned = tracker.getOwned();
-		return owned == null ? null : ThrallTier.of(owned.getId());
-	}
-
 	@Subscribe
 	public void onHitsplatApplied(HitsplatApplied event)
 	{
@@ -245,7 +238,7 @@ public class ThrallFights
 		}
 		if (current != null)
 		{
-			current.tick(tick, thrallOut, ownedTier());
+			current.tick(tick, thrallOut, tracker.ownedTier());
 			if (fightOver(tick))
 			{
 				finish();

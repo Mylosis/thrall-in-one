@@ -3,9 +3,11 @@ package com.thrallinone;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import net.runelite.api.Actor;
 import net.runelite.api.Client;
+import net.runelite.api.Constants;
 import net.runelite.api.Point;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -29,9 +31,7 @@ class ThrallTimerOverlay extends Overlay
 	private final SimulatedThrall simulated;
 
 	private final MatchedFonts fonts = new MatchedFonts();
-	/** The text for {@link #textTicks} ticks left. */
-	private String text = "";
-	private int textTicks = -1;
+	private final Countdown countdown = new Countdown();
 
 	@Inject
 	ThrallTimerOverlay(ThrallTracker tracker, ThrallTimer timer, ThrallInOneConfig config, Client client,
@@ -51,6 +51,7 @@ class ThrallTimerOverlay extends Overlay
 	{
 		if (!config.timerEnabled())
 		{
+			countdown.reset();
 			return null;
 		}
 		Actor above = tracker.getOwned();
@@ -61,26 +62,71 @@ class ThrallTimerOverlay extends Overlay
 			remaining = simulated.remainingTicks(client.getTickCount());
 			if (remaining < 0 || (above = client.getLocalPlayer()) == null)
 			{
+				countdown.reset();
 				return null;
 			}
 		}
 
-		// The text changes at most once a tick; built then, not every frame.
-		if (remaining != textTicks)
-		{
-			text = ThrallTimer.format(remaining);
-			textTicks = remaining;
-		}
-		String text = this.text;
+		String text = countdown.text(remaining, client.getTickCount(), System.nanoTime());
 		int size = config.timerFontSize();
 		// Set before placing the text, which centers it with the current font.
 		fonts.apply(graphics, config.timerFont(), size);
 		Point location = above.getCanvasTextLocation(graphics, text, above.getLogicalHeight() + 40);
 		if (location != null)
 		{
-			drawOutlined(graphics, text, location.getX(), location.getY(), outlineWidth(size), timerColor(config, remaining));
+			drawOutlined(graphics, text, location.getX(), location.getY(), outlineWidth(size), countdown.color(config));
 		}
 		return null;
+	}
+
+	/** Round between ticks so each number lasts about a second. Only game ticks can end the countdown. */
+	static final class Countdown
+	{
+		private int lastTicks = -1;
+		private int lastGameTick;
+		private long tickStart;
+		private int seconds = -1;
+		private String text;
+
+		void reset()
+		{
+			lastTicks = -1;
+		}
+
+		String text(int ticks, int gameTick, long nowNanos)
+		{
+			if (gameTick != lastGameTick || ticks != lastTicks)
+			{
+				lastGameTick = gameTick;
+				tickStart = nowNanos;
+			}
+			int shown = displaySeconds(ticks, TimeUnit.NANOSECONDS.toMillis(nowNanos - tickStart));
+			// A one-tick correction may repeat a count. Never undo a change the player already saw.
+			if (ticks == lastTicks)
+			{
+				shown = Math.min(shown, seconds);
+			}
+			lastTicks = ticks;
+			if (shown != seconds)
+			{
+				seconds = shown;
+				text = seconds + "s";
+			}
+			return text;
+		}
+
+		Color color(ThrallInOneConfig config)
+		{
+			return seconds <= config.timerWarnSeconds() ? config.timerWarnColor() : config.timerColor();
+		}
+	}
+
+	static int displaySeconds(int ticks, long elapsedMillis)
+	{
+		// During a stall, stop at the next tick's value. Keep 1s visible throughout the last tick.
+		int withinTick = (int) Math.min(Constants.GAME_TICK_LENGTH, Math.max(0, elapsedMillis));
+		int millis = ticks * Constants.GAME_TICK_LENGTH - withinTick;
+		return ticks == 0 ? 0 : Math.max(1, (millis + 500) / 1000);
 	}
 
 	/** Black outline width in pixels: one font pixel, so it keeps up as the text grows. */
@@ -109,11 +155,5 @@ class ThrallTimerOverlay extends Overlay
 		}
 		graphics.setColor(color);
 		graphics.drawString(text, x, y);
-	}
-
-	private static Color timerColor(ThrallInOneConfig config, int remainingTicks)
-	{
-		// Compared in shown seconds, so every "5s" is the same color.
-		return ThrallTimer.seconds(remainingTicks) <= config.timerWarnSeconds() ? config.timerWarnColor() : config.timerColor();
 	}
 }

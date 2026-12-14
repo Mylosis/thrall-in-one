@@ -30,9 +30,9 @@ import net.runelite.client.events.ConfigChanged;
 
 /**
  * Thrall casts left from the runes in the inventory and rune pouch, with
- * worn staves and tomes supplying their runes. The tier counted is the one
- * we last cast (told by the runes the cast took, {@link #castTier}, and saved
- * to the RuneLite profile), or greater before the first cast. Counted
+ * worn staves and tomes supplying their runes. Prefer the tier we last cast
+ * ({@link #castTier}), or greater before the first cast. If we run out,
+ * count a usable higher tier without changing the saved preference. Counted
  * on the game tick after the inventory, equipment, rune pouch or setting
  * changes, and sent to the sidebar panel. Below Warn Below, with the Book of
  * the Dead on the Arceuus spellbook (or on Lunar with 96 Magic, through
@@ -53,6 +53,7 @@ public class ThrallCasts
 	private final ConfigManager configManager;
 
 	private int castsLeft = -1;
+	private ThrallTier countedTier = ThrallTier.GREATER;
 	/** The warning as the runes stand at the last count. */
 	private RuneWarning due = RuneWarning.NONE;
 	/** The warning shown: {@link #due}, once the gate lets it through. */
@@ -91,6 +92,7 @@ public class ThrallCasts
 	void reset()
 	{
 		castsLeft = -1;
+		countedTier = ThrallTier.GREATER;
 		due = RuneWarning.NONE;
 		warning = RuneWarning.NONE;
 		gate.reset();
@@ -107,10 +109,8 @@ public class ThrallCasts
 	}
 
 	/**
-	 * We cast a thrall of this tier, as the runes that left show
-	 * ({@link ThrallSummons}). Not from the thrall we claimed: a claim can
-	 * pick up someone else's thrall of the same type, and its tier would then
-	 * stick until our next cast. Client thread.
+	 * Our local spell and rune payment determine this tier ({@link ThrallSummons}).
+	 * A claim can pick up someone else's thrall of the same type. Client thread.
 	 */
 	void castTier(ThrallTier tier)
 	{
@@ -125,15 +125,20 @@ public class ThrallCasts
 		}
 	}
 
-	/** The tier counted: the last one we cast, or greater before our first cast. */
+	/** The tier shown alongside the current rune count. */
 	public ThrallTier getNextTier()
 	{
-		return lastTier != null ? lastTier : ThrallTier.GREATER;
+		return countedTier;
 	}
 
 	public boolean isLow()
 	{
-		return castsLeft >= 0 && castsLeft < config.castsWarnBelow();
+		return castsLeft >= 0 && castsLeft < warnBelow();
+	}
+
+	private int warnBelow()
+	{
+		return config.castsWarning() ? config.castsWarnBelow() : 0;
 	}
 
 	void setPanel(@Nullable ThrallPanel panel)
@@ -223,9 +228,8 @@ public class ThrallCasts
 	}
 
 	/**
-	 * Reaching 96 Magic makes Lunar a book thralls can be summoned from
-	 * ({@link Spellbooks}). Only the unboosted level counts, so a brew or a
-	 * boost, which also fire this, doesn't recount.
+	 * A level can unlock a higher tier or Spellbook Swap. Use the unboosted
+	 * level so a brew or boost doesn't change the count.
 	 */
 	@Subscribe
 	public void onStatChanged(StatChanged event)
@@ -240,7 +244,7 @@ public class ThrallCasts
 	public void onConfigChanged(ConfigChanged event)
 	{
 		if (ThrallInOneConfig.GROUP.equals(event.getGroup())
-			&& "castsWarnBelow".equals(event.getKey()))
+			&& ("castsWarning".equals(event.getKey()) || "castsWarnBelow".equals(event.getKey())))
 		{
 			dirty = true;
 		}
@@ -340,14 +344,22 @@ public class ThrallCasts
 		int magicLevel = client.getRealSkillLevel(Skill.MAGIC);
 		magicSeen = magicLevel;
 		canSummon = book && Spellbooks.canSummonFrom(client.getVarbitValue(VarbitID.SPELLBOOK), magicLevel);
-		ThrallTier tier = getNextTier();
-		castsLeft = CastsCounter.castsLeft(tier, carried, worn);
-		int warnBelow = config.castsWarnBelow();
-		// Equipping a carried staff or tome can only increase the count.
+		ThrallTier preferred = lastTier != null ? lastTier : ThrallTier.GREATER;
+		CastsCounter counter = new CastsCounter(carried, worn);
+		countedTier = counter.tierToCount(preferred, magicLevel);
+		castsLeft = counter.castsLeft(countedTier);
+		int warnBelow = warnBelow();
+		// A staff swap can prevent a warning, but the sidebar counts only worn gear.
 		due = RuneWarning.of(castsLeft, warnBelow, canSummon);
-		if (due != RuneWarning.NONE)
+		if (due != RuneWarning.NONE || (castsLeft == 0 && countedTier != ThrallTier.GREATER))
 		{
-			due = RuneWarning.of(CastsCounter.castsWithCarried(tier, carried, worn), warnBelow, canSummon);
+			counter.includeEquipment(carried.keySet());
+			// If every eligible tier has zero worn casts, a swap may still pay for an upgrade.
+			if (castsLeft == 0)
+			{
+				countedTier = counter.tierToCount(countedTier, magicLevel);
+			}
+			due = RuneWarning.of(counter.castsLeft(countedTier), warnBelow, canSummon);
 		}
 	}
 

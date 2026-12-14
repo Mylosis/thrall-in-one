@@ -493,22 +493,33 @@ public interface ThrallInOneConfig extends Config
 
 	// Casts Remaining
 
-	// The casts warning (the in-game box and the sidebar's) has no setting of its own; 0 here is its
-	// off switch. Notify When Low (key lowCastsNotification) was cut. Labels renamed from Casts Left
-	// and Low Below; the keys stay.
-	@Range(max = 100)
-	@Units(" casts")
 	@ConfigItem(
-		keyName = "castsWarnBelow",
-		name = "Warn Below",
-		description = "Warns in game and in the sidebar when you have fewer casts than this,"
-			+ " with the Book of the Dead, on the Arceuus spellbook or on Lunar with 96 Magic. 0 turns it off",
+		keyName = "castsWarning",
+		name = "Enable Warning",
+		description = "Warn in game and in the sidebar when you're low on thrall runes or out of them."
+			+ " Requires the Book of the Dead and the Arceuus spellbook (or Lunar with 96 Magic)",
 		section = castsSection,
 		position = 0
 	)
+	default boolean castsWarning()
+	{
+		return true;
+	}
+
+	int DEFAULT_WARN_BELOW = 10;
+
+	@Range(min = 1, max = 100)
+	@Units(" casts")
+	@ConfigItem(
+		keyName = "castsWarnBelow",
+		name = "    Warn Below",
+		description = "Warn when you have fewer thrall casts than this. Set to 1 to warn only when you run out",
+		section = castsSection,
+		position = 1
+	)
 	default int castsWarnBelow()
 	{
-		return 10;
+		return DEFAULT_WARN_BELOW;
 	}
 
 	// General

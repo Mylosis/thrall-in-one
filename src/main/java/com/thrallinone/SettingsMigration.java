@@ -15,7 +15,7 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.Notification;
 
 /**
- * Moves settings saved by 1.2.1 and earlier onto the 1.3.0 settings page,
+ * Moves settings saved by older releases onto the current settings page,
  * once per RuneLite profile, so nothing a player sees changes on update,
  * except for what 1.3.0 cuts: reminders now always stay quiet where thralls
  * can't be summoned, and Low-Casts Notification is gone (the No Thrall Runes
@@ -24,9 +24,9 @@ import net.runelite.client.config.Notification;
  * key no setting declares any more is only there if an older build saved it.
  *
  * <ul>
- * <li>Reminders Enabled off: Recast Box Off, both warnings off, Notify Me unticked. The No Thrall Runes
- * box is new and has no switch but Warn Below, so it still shows.</li>
- * <li>Casts Left Enabled off: the sidebar's casts box folded, and Warn Below 0 (so no No Thrall Runes box).</li>
+ * <li>Reminders Enabled off: Recast Box Off, both warnings off, Notify Me unticked.</li>
+ * <li>Casts Left Enabled off: the sidebar's casts box folded and the rune warnings off.</li>
+ * <li>Warn Below 0: the rune warnings off, with the default threshold ready to enable.</li>
  * <li>Low-Casts Notification: cut, so its saved value is removed.</li>
  * <li>Color by Type Off or Others: Your Color copied into your Mage, Ranged and Melee.</li>
  * <li>Color by Type Off or Yours: Others' Color copied into others' Mage, Ranged and Melee.</li>
@@ -37,7 +37,8 @@ import net.runelite.client.config.Notification;
  * too, so a test profile doesn't wake up with a sound playing.
  *
  * <p>An earlier migration (dropped before 1.0.0) saved versions up to 6 on
- * test profiles under the same key, so this one is version 7. Never reuse a
+ * test profiles under the same key. Version 7 moved the 1.2.1 settings and
+ * version 8 separates the rune warnings from their threshold. Never reuse a
  * key from {@link #OLD_KEYS}: profiles may still hold it.
  */
 @Slf4j
@@ -45,7 +46,7 @@ final class SettingsMigration
 {
 	/** Saved once the migration has run, so it never runs twice on one profile. */
 	static final String VERSION_KEY = "settingsVersion";
-	static final int VERSION = 7;
+	static final int VERSION = 8;
 
 	/** Stands for "untick this notification, keeping the cog's choices" in a plan. */
 	static final Object UNTICK = new Object();
@@ -78,11 +79,27 @@ final class SettingsMigration
 	static void run(ConfigManager configManager, ThrallInOneConfig config)
 	{
 		String group = ThrallInOneConfig.GROUP;
-		if (savedVersion(configManager.getConfiguration(group, VERSION_KEY)) >= VERSION)
+		int version = savedVersion(configManager.getConfiguration(group, VERSION_KEY));
+		if (version >= VERSION)
 		{
 			return;
 		}
+		if (version < 7)
+		{
+			migrateLegacy(configManager, config);
+		}
+		if ("0".equals(configManager.getConfiguration(group, "castsWarnBelow")))
+		{
+			// Save the opt-out first so an interrupted update can't enable the warning.
+			configManager.setConfiguration(group, "castsWarning", false);
+			configManager.setConfiguration(group, "castsWarnBelow", ThrallInOneConfig.DEFAULT_WARN_BELOW);
+		}
+		configManager.setConfiguration(group, VERSION_KEY, VERSION);
+	}
 
+	private static void migrateLegacy(ConfigManager configManager, ThrallInOneConfig config)
+	{
+		String group = ThrallInOneConfig.GROUP;
 		Map<String, String> saved = new HashMap<>();
 		for (String key : OLD_KEYS)
 		{
@@ -120,7 +137,6 @@ final class SettingsMigration
 				configManager.setConfiguration(group, key, value);
 			}
 		}
-		configManager.setConfiguration(group, VERSION_KEY, VERSION);
 	}
 
 	/** The version a profile last migrated to; 0 if it never did (or the value is unreadable). */
@@ -177,8 +193,7 @@ final class SettingsMigration
 			{
 				changes.put(ThrallPanel.FOLDED_KEY, String.join(",", folded));
 			}
-			// Warn Below at 0: no No Thrall Runes box for players who had casts left off.
-			changes.put("castsWarnBelow", 0);
+			changes.put("castsWarning", false);
 		}
 
 		// Color by Type's values were OFF, YOURS (the default), OTHERS and BOTH.

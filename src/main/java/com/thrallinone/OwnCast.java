@@ -8,9 +8,8 @@ import lombok.Getter;
  * graphic is the main one, as it also gives the thrall's type. Another
  * graphic on us can hide it, though: the teleport graphic on arriving in a
  * room of The Fractured Archive, or a boss's hit landing as we cast. The
- * Resurrect cast animation still plays then, so it counts as the cast, with
- * its type taken from the Resurrect spell just clicked. Ticks are passed in,
- * so the rules can be unit tested without the client.
+ * Resurrect animation can still identify a cast. Read the spell used at
+ * spawn, when it can fill in a missing type without creating another cast.
  */
 final class OwnCast
 {
@@ -22,7 +21,7 @@ final class OwnCast
 	/** Tick of our latest cast, or -1. */
 	@Getter
 	private int tick = -1;
-	/** The type our latest cast raised, or null when it isn't known. */
+	/** Type from the graphic, the spell used at spawn or a recent click. */
 	@Getter
 	@Nullable
 	private ThrallType type;
@@ -31,13 +30,58 @@ final class OwnCast
 
 	private int clickTick = -1;
 	@Nullable
-	private ThrallType clickType;
+	private ResurrectSpell click;
+	/** Snapshot at cast time. A second click during cooldown belongs to a different attempt. */
+	@Nullable
+	private ResurrectSpell castClick;
+	@Getter
+	private boolean sampled;
+	@Getter
+	@Nullable
+	private ThrallTier tier;
 
-	/** We clicked the Resurrect spell for this type. */
-	void clicked(int tick, ThrallType type)
+	void clicked(int tick, ResurrectSpell spell)
 	{
 		clickTick = tick;
-		clickType = type;
+		click = spell;
+	}
+
+	private void start(int tick)
+	{
+		this.tick = tick;
+		castClick = clickTick >= 0 && tick >= clickTick && tick - clickTick <= CLICK_TO_CAST_TICKS ? click : null;
+		sampled = false;
+		tier = null;
+	}
+
+	/** A stale spell must not override the graphic or a recent spell choice. */
+	@Nullable
+	ResurrectSpell spellUsed(int value)
+	{
+		ResurrectSpell spell = ResurrectSpell.used(value, castClick);
+		// With only an animation, the first sample may still describe the previous cast.
+		// ResurrectSpell.used already requires an exact match to any recorded click.
+		return spell != null && (fromAnimation || type == spell.getType()) ? spell : null;
+	}
+
+	void sampleSpawn(int value)
+	{
+		sampled = true;
+		ResurrectSpell spell = spellUsed(value);
+		if (spell != null)
+		{
+			type = spell.getType();
+			tier = spell.getTier();
+		}
+	}
+
+	void settle(@Nullable ResurrectSpell spell, @Nullable ThrallTier tier)
+	{
+		if (spell != null)
+		{
+			type = spell.getType();
+		}
+		this.tier = tier;
 	}
 
 	/**
@@ -53,6 +97,10 @@ final class OwnCast
 			{
 				fromAnimation = false;
 				boolean typeLearned = this.type != type;
+				if (typeLearned)
+				{
+					tier = null;
+				}
 				this.type = type;
 				return typeLearned;
 			}
@@ -63,7 +111,7 @@ final class OwnCast
 				return false;
 			}
 		}
-		this.tick = tick;
+		start(tick);
 		this.type = type;
 		fromAnimation = false;
 		return true;
@@ -80,9 +128,8 @@ final class OwnCast
 		{
 			return false;
 		}
-		boolean clickedJustBefore = clickTick >= 0 && tick - clickTick >= 0 && tick - clickTick <= CLICK_TO_CAST_TICKS;
-		this.tick = tick;
-		type = clickedJustBefore ? clickType : null;
+		start(tick);
+		type = castClick == null ? null : castClick.getType();
 		fromAnimation = true;
 		return true;
 	}
@@ -99,6 +146,9 @@ final class OwnCast
 		type = null;
 		fromAnimation = false;
 		clickTick = -1;
-		clickType = null;
+		click = null;
+		castClick = null;
+		sampled = false;
+		tier = null;
 	}
 }

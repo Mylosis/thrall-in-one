@@ -23,21 +23,23 @@ import lombok.Getter;
 @Getter
 public enum ThrallTier
 {
-	LESSER("Lesser", ImmutableMap.of(Rune.AIR, 10, Rune.COSMIC, 1, Rune.MIND, 5), 1, 2),
-	SUPERIOR("Superior", ImmutableMap.of(Rune.EARTH, 10, Rune.COSMIC, 1, Rune.DEATH, 5), 2, 4),
-	GREATER("Greater", ImmutableMap.of(Rune.FIRE, 10, Rune.COSMIC, 1, Rune.BLOOD, 5), 3, 6);
+	LESSER("Lesser", 38, ImmutableMap.of(Rune.AIR, 10, Rune.COSMIC, 1, Rune.MIND, 5), 1, 2),
+	SUPERIOR("Superior", 57, ImmutableMap.of(Rune.EARTH, 10, Rune.COSMIC, 1, Rune.DEATH, 5), 2, 4),
+	GREATER("Greater", 76, ImmutableMap.of(Rune.FIRE, 10, Rune.COSMIC, 1, Rune.BLOOD, 5), 3, 6);
 
 	private static final double ATTACK_SECONDS = 2.4;
 
 	private final String displayName;
+	private final int magicLevel;
 	/** Runes one cast uses. */
 	private final Map<Rune, Integer> runes;
 	private final int maxHit;
 	private final int prayerCost;
 
-	ThrallTier(String displayName, Map<Rune, Integer> runes, int maxHit, int prayerCost)
+	ThrallTier(String displayName, int magicLevel, Map<Rune, Integer> runes, int maxHit, int prayerCost)
 	{
 		this.displayName = displayName;
+		this.magicLevel = magicLevel;
 		this.runes = runes;
 		this.maxHit = maxHit;
 		this.prayerCost = prayerCost;

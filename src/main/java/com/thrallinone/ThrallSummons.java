@@ -18,9 +18,8 @@ import net.runelite.client.game.ItemManager;
  *
  * <p>The runes that leave the inventory or rune pouch between the tick before
  * the cast and the tick after it are measured (staves, tomes and combination
- * runes change them) to price the cast and to tell which tier it was
- * ({@link RuneCounts#tierCast}), which {@link ThrallCasts} counts casts for;
- * the records keep the cost, not the runes.
+ * runes change them) to price the cast. The spell used gives the local type
+ * and tier. A clear payment can disambiguate a stale spell of the same type.
  */
 @Slf4j
 @Singleton
@@ -160,8 +159,11 @@ class ThrallSummons
 		if (tick == pending.castTick + 1)
 		{
 			pending.after = runes;
-			pending.tier = RuneCounts.tierCast(pending.before, runes);
-			log.debug("Cast at tick {} paid for a {} thrall", pending.castTick, pending.tier);
+			ResurrectSpell spell = tracker.spellUsed(pending.castTick);
+			pending.type = spell == null ? null : spell.getType();
+			pending.tier = RuneCounts.tierCast(pending.before, runes, spell == null ? null : spell.getTier());
+			tracker.settleCast(pending.castTick, spell, pending.tier);
+			log.debug("Cast at tick {} used spell {} and resolved tier {}", pending.castTick, spell, pending.tier);
 			if (pending.tier != null)
 			{
 				casts.castTier(pending.tier);
@@ -175,8 +177,8 @@ class ThrallSummons
 			return false;
 		}
 
-		ThrallType type = raised ? ThrallType.of(owned.getId()) : null;
-		// The runes say which tier we cast even if the thrall claimed is someone else's.
+		// The claimed NPC is only a fallback for the record. Its tier never changes the sidebar.
+		ThrallType type = pending.type != null ? pending.type : raised ? ThrallType.of(owned.getId()) : null;
 		ThrallTier tier = pending.tier != null ? pending.tier : raised ? ThrallTier.of(owned.getId()) : null;
 		Map<Integer, Integer> used = tier == null
 			? Collections.emptyMap()
@@ -202,7 +204,8 @@ class ThrallSummons
 		final NPC ownedBefore;
 		@Nullable
 		Map<Integer, Integer> after;
-		/** The tier the runes that left paid for ({@link RuneCounts#tierCast}), or null if they don't tell. */
+		@Nullable
+		ThrallType type;
 		@Nullable
 		ThrallTier tier;
 

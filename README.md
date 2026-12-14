@@ -39,7 +39,7 @@ It has the reminders you'd expect: a recast prompt when your thrall runs out, an
 
 **Casts remaining**
 - How many more thralls the runes you're carrying will pay for.
-- A warning on screen and in the sidebar when you're running low or out, while you're on the Arceuus spellbook (or Lunar with 96 Magic) with your Book of the Dead.
+- A warning on screen and in the sidebar when you're running low or out, while you're on the Arceuus spellbook (or Lunar with 96 Magic) with your Book of the Dead. Untick **Enable Warning** to turn it off and keep your **Warn Below** setting.
 
 **Sidebar panel**
 - All of your stats in one place, opened from the plugin's sidebar button.

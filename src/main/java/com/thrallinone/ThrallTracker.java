@@ -1,6 +1,7 @@
 package com.thrallinone;
 
 import com.google.common.collect.ImmutableMap;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -31,7 +32,6 @@ import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.gameval.AnimationID;
-import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.SpotanimID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.eventbus.Subscribe;
@@ -74,18 +74,6 @@ public class ThrallTracker
 		SpotanimID.RESURRECT_GHOST_CAST_SPOTANIM, ThrallType.MAGIC,
 		SpotanimID.RESURRECT_SKELETON_CAST_SPOTANIM, ThrallType.RANGED,
 		SpotanimID.RESURRECT_ZOMBIE_CAST_SPOTANIM, ThrallType.MELEE);
-	/** The Resurrect spells, by spellbook widget, and the thrall type each raises. */
-	private static final Map<Integer, ThrallType> CAST_SPELLS = ImmutableMap.<Integer, ThrallType>builder()
-		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_GHOST, ThrallType.MAGIC)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_GHOST, ThrallType.MAGIC)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_GHOST, ThrallType.MAGIC)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_SKELETON, ThrallType.RANGED)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_SKELETON, ThrallType.RANGED)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_SKELETON, ThrallType.RANGED)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_LESSER_ZOMBIE, ThrallType.MELEE)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_SUPERIOR_ZOMBIE, ThrallType.MELEE)
-		.put(InterfaceID.MagicSpellbook.RESURRECT_GREATER_ZOMBIE, ThrallType.MELEE)
-		.build();
 	/** A thrall spawning this many ticks after our cast graphic can be ours (measured: same tick). */
 	private static final int MY_CAST_TO_SPAWN_TICKS = 1;
 
@@ -137,6 +125,9 @@ public class ThrallTracker
 	private boolean rescanPending;
 	/** Read the resurrection varbit on the next tick (the plugin just started). */
 	private boolean varbitUnread;
+	/** An index can be reused while disabled. Keep only a weak reference to the original NPC. */
+	@Nullable
+	private WeakReference<NPC> beforeStop;
 	@Nullable
 	private WorldPoint lastPlayerLocation;
 	@Nullable
@@ -160,6 +151,7 @@ public class ThrallTracker
 
 	void stop()
 	{
+		beforeStop = active && owned != null ? new WeakReference<>(owned) : null;
 		clear();
 	}
 
@@ -253,6 +245,78 @@ public class ThrallTracker
 		return myCast.getTick();
 	}
 
+	/** Recheck after the cast tick, once spell changes and rune deductions have settled. */
+	@Nullable
+	ResurrectSpell spellUsed(int castTick)
+	{
+		if (castTick < 0 || castTick != myCast.getTick())
+		{
+			return null;
+		}
+		ResurrectSpell spell = myCast.spellUsed(client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_USED));
+		// A single spell reading must not dislodge a confirmed follower.
+		if (spell != null && spell.getType() != myCast.getType() && owned != null
+			&& ownedSpawnTick >= 0 && castClaimCastTick == castTick)
+		{
+			Actor target = owned.getInteracting();
+			if (target != null && target == client.getLocalPlayer())
+			{
+				return null;
+			}
+		}
+		return spell;
+	}
+
+	/** Revisit the original candidates only when the next tick changes the evidence for this cast. */
+	void settleCast(int castTick, @Nullable ResurrectSpell spell, @Nullable ThrallTier tier)
+	{
+		if (castTick != myCast.getTick())
+		{
+			return;
+		}
+		ThrallType previousType = myCast.getType();
+		ThrallTier previousTier = myCast.getTier();
+		myCast.settle(spell, tier);
+		boolean typeChanged = previousType != myCast.getType();
+		boolean direct = ownedSpawnTick >= 0 && castClaimCastTick == castTick;
+		boolean tierChanged = direct && tier != null && tier != previousTier;
+		if (!typeChanged && !tierChanged)
+		{
+			return;
+		}
+		Player me = client.getLocalPlayer();
+		if (me == null || (owned != null && !direct))
+		{
+			return;
+		}
+		if (typeChanged && direct)
+		{
+			release("settled spell corrected the type");
+		}
+		// Only revisit NPCs already considered in the cast window, including a one-tick delay.
+		for (Map.Entry<NPC, Sighting> entry : thralls.entrySet())
+		{
+			Sighting sighting = entry.getValue();
+			int offset = sighting.tick - castTick;
+			if (offset >= 0 && offset <= MY_CAST_TO_SPAWN_TICKS && sighting.duration > 0
+				&& !rejected.contains(entry.getKey()) && isInScene(entry.getKey()))
+			{
+				claimFromCast(entry.getKey(), me);
+			}
+		}
+	}
+
+	/** Only a direct claim ties the local spell to the NPC used for the fight's DPS estimate. */
+	@Nullable
+	ThrallTier ownedTier()
+	{
+		if (ownedSpawnTick >= 0 && castClaimCastTick == myCast.getTick() && myCast.getTier() != null)
+		{
+			return myCast.getTier();
+		}
+		return owned == null ? null : ThrallTier.of(owned.getId());
+	}
+
 	@Subscribe
 	public void onNpcSpawned(NpcSpawned event)
 	{
@@ -314,11 +378,33 @@ public class ThrallTracker
 	 */
 	private boolean claimFromCast(NPC npc, Player me)
 	{
-		if (npc == owned)
+		// The cooldown can start before the spell changes. Sample once across all
+		// candidates, only after we have both a local cast and a spawn.
+		if (!myCast.isSampled())
+		{
+			myCast.sampleSpawn(client.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_USED));
+		}
+		Sighting sighting = thralls.get(npc);
+		if (sighting == null || npc.isDead())
 		{
 			return false;
 		}
-		int distance = distanceFromUs(me, npc.getWorldLocation());
+		Actor target = npc.getInteracting();
+		if (target instanceof Player && target != me)
+		{
+			rejected.add(npc);
+			return false;
+		}
+		// Settlement can revisit the spawn after a brew or movement.
+		if (sighting.duration == 0)
+		{
+			sighting.duration = timer.get().durationTicks();
+		}
+		if (npc == owned && ownedSpawnTick >= 0)
+		{
+			return false;
+		}
+		int distance = sighting.distance >= 0 ? sighting.distance : distanceFromUs(me, npc.getWorldLocation());
 		if (!ThrallClaim.fitsCastAtSpawn(myCast.getType(), ThrallType.of(npc.getId()), distance))
 		{
 			return false;
@@ -326,18 +412,18 @@ public class ThrallTracker
 
 		int tick = client.getTickCount();
 		int castTick = myCast.getTick();
-		Sighting sighting = thralls.get(npc);
-		int spawnTick = sighting == null ? tick : sighting.tick;
+		int spawnTick = sighting.tick;
 		int spawnOffset = spawnTick - castTick;
-		if (owned != null)
+		if (owned != null && owned != npc)
 		{
-			if (castClaimCastTick == castTick)
+			if (ownedSpawnTick >= 0 && castClaimCastTick == castTick)
 			{
-				if (!ThrallClaim.replacesCastClaim(castClaimSpawnOffset, castClaimDistance, spawnOffset, distance))
+				if (!betterCastMatch(npc, me, spawnOffset, distance))
 				{
 					return false;
 				}
-				rejected.add(owned);
+				// Losing a tie is weaker than actually following another player.
+				thralls.get(owned).outmatched = true;
 				release("a better match for our cast appeared");
 			}
 			else
@@ -347,7 +433,8 @@ public class ThrallTracker
 		}
 		claim(npc, "your cast");
 		ownedSpawnTick = spawnTick;
-		timer.get().onSpawn(spawnTick);
+		sighting.outmatched = false;
+		timer.get().onSpawn(spawnTick, sighting.duration);
 		castClaimTick = tick;
 		castClaimCastTick = castTick;
 		castClaimSpawnOffset = spawnOffset;
@@ -356,6 +443,25 @@ public class ThrallTracker
 		// turn on again to confirm this one.
 		provisionalUntilTick = active ? -1 : client.getTickCount() + ThrallClaim.CAST_WINDOW_BEFORE_TICKS + 2;
 		return true;
+	}
+
+	private boolean betterCastMatch(NPC npc, Player me, int offset, int distance)
+	{
+		if (owned.getInteracting() == me)
+		{
+			return false;
+		}
+		// A tier match breaks a tie in timing. A later spawn cannot steal a same-tick claim.
+		ThrallTier tier = myCast.getTier();
+		if (tier != null && offset == castClaimSpawnOffset)
+		{
+			boolean matches = ThrallTier.of(npc.getId()) == tier;
+			if (matches != (ThrallTier.of(owned.getId()) == tier))
+			{
+				return matches;
+			}
+		}
+		return ThrallClaim.replacesCastClaim(castClaimSpawnOffset, castClaimDistance, offset, distance);
 	}
 
 	@Subscribe
@@ -411,6 +517,13 @@ public class ThrallTracker
 				{
 					return false;
 				}
+				// A late graphic can correct a type inferred from an animation.
+				// Don't let a closer NPC of the wrong type win the same-cast tie.
+				if (owned != null && ownedSpawnTick >= 0 && castClaimCastTick == myCast.getTick()
+					&& ThrallType.of(owned.getId()) != myCast.getType())
+				{
+					release("cast graphic corrected the type");
+				}
 				log.debug("Our resurrect cast graphic {} at tick {} (cast tick {})", cast.getKey(), client.getTickCount(), myCast.getTick());
 				return true;
 			}
@@ -422,10 +535,10 @@ public class ThrallTracker
 	@Subscribe
 	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
-		ThrallType type = CAST_SPELLS.get(event.getMenuEntry().getParam1());
-		if (type != null)
+		ResurrectSpell spell = ResurrectSpell.clicked(event.getMenuEntry().getParam1());
+		if (spell != null)
 		{
-			myCast.clicked(client.getTickCount(), type);
+			myCast.clicked(client.getTickCount(), spell);
 		}
 	}
 
@@ -539,6 +652,7 @@ public class ThrallTracker
 				break;
 			case LOGIN_SCREEN:
 			case HOPPING:
+				beforeStop = null;
 				clear();
 				break;
 			default:
@@ -559,6 +673,8 @@ public class ThrallTracker
 		boolean teleported = isFarApart(lastPlayerLocation, here);
 		lastPlayerLocation = here;
 
+		NPC previous = varbitUnread && beforeStop != null ? beforeStop.get() : null;
+		beforeStop = null;
 		if (varbitUnread)
 		{
 			varbitUnread = false;
@@ -604,7 +720,7 @@ public class ThrallTracker
 		}
 
 		correctClaim(me);
-		tryClaim();
+		tryClaim(previous);
 	}
 
 	/** The scene is loading or just loaded, or we teleported away from our thrall. */
@@ -666,17 +782,39 @@ public class ThrallTracker
 			ThrallType latestCast = latestCastType();
 			for (NPC npc : thralls.keySet())
 			{
-				if (npc != owned && npc.getInteracting() == me && !rejected.contains(npc)
+				if (npc != owned && npc.getInteracting() == me && !npc.isDead() && !rejected.contains(npc)
 					&& ThrallClaim.fitsLatestCast(latestCast, ThrallType.of(npc.getId())))
 				{
-					claim(npc, "interacts with us (switched)");
+					claimFollower(npc, "interacts with us (switched)");
 					return;
 				}
 			}
 		}
 	}
 
+	private void claimFollower(NPC npc, String reason)
+	{
+		Sighting sighting = thralls.get(npc);
+		int confirmationDeadline = provisionalUntilTick;
+		claim(npc, reason);
+		// Only carry the timer across a correction to another candidate from this spawn.
+		if (castClaimCastTick >= 0 && castClaimCastTick == myCast.getTick()
+			&& sighting.tick == castClaimCastTick + castClaimSpawnOffset && sighting.duration > 0)
+		{
+			ownedSpawnTick = sighting.tick;
+			provisionalUntilTick = confirmationDeadline;
+			castClaimDistance = sighting.distance;
+			sighting.outmatched = false;
+			timer.get().onSpawn(sighting.tick, sighting.duration);
+		}
+	}
+
 	private void tryClaim()
+	{
+		tryClaim(null);
+	}
+
+	private void tryClaim(@Nullable NPC previous)
 	{
 		// Our thrall ran out (the varbit clears a tick later): a teammate's
 		// beside us isn't its replacement. Only our next cast claims again.
@@ -734,6 +872,10 @@ public class ThrallTracker
 			}
 			Sighting sighting = entry.getValue();
 			Actor target = npc.getInteracting();
+			if (sighting.outmatched && target != me)
+			{
+				continue;
+			}
 			int spawnOffset = castTick >= 0 ? sighting.tick - castTick : UNKNOWN_SPAWN_TICK;
 			int distance;
 			boolean otherPlayerAsClose;
@@ -764,9 +906,31 @@ public class ThrallTracker
 		}
 
 		ThrallClaim.Candidate<NPC> pick = ThrallClaim.pick(candidates, mode, latestCast);
+		// On the first rescan only, prefer the very same live NPC to a distance guess.
+		// A fresh cast or a confirmed follower still takes precedence.
+		if (previous != null && mode == ThrallClaim.Mode.REACQUIRE && myCast.getTick() < 0
+			&& (pick == null || !pick.isInteractingWithMe()))
+		{
+			for (ThrallClaim.Candidate<NPC> candidate : candidates)
+			{
+				if (candidate.getThrall() == previous && !candidate.isInteractingWithOtherPlayer()
+					&& timer.get().resumedFor(previous))
+				{
+					claim(previous, "same thrall after toggle");
+					return;
+				}
+			}
+		}
 		if (pick != null)
 		{
-			claim(pick.getThrall(), pick.isInteractingWithMe() ? "interacts with us" : mode.name().toLowerCase().replace('_', ' '));
+			if (pick.isInteractingWithMe())
+			{
+				claimFollower(pick.getThrall(), "interacts with us");
+			}
+			else
+			{
+				claim(pick.getThrall(), mode.name().toLowerCase().replace('_', ' '));
+			}
 			return;
 		}
 		if (!log.isDebugEnabled())
@@ -928,6 +1092,10 @@ public class ThrallTracker
 		final int distance;
 		/** Another player stood at least as close to it when it appeared. */
 		final boolean otherPlayerAsClose;
+		/** Duration at the first cast check, even if another candidate initially won. */
+		int duration;
+		/** Exclude from proximity-based reacquisition, but allow stronger evidence to correct the choice. */
+		boolean outmatched;
 
 		Sighting(int tick, int distance, boolean otherPlayerAsClose)
 		{

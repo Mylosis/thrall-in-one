@@ -103,8 +103,7 @@ class SimulatedThrall
 	 */
 	static int warningLeadTicks(int warnSeconds)
 	{
-		// The most ticks that still show warnSeconds + LEAD_SECONDS, as ThrallTimer.seconds
-		// rounds them: (ticks * 6 + 5) / 10.
+		// Invert the overlay's nearest-second rounding at the start of a tick.
 		int ticks = ((warnSeconds + LEAD_SECONDS) * 10 + 4) / 6;
 		return Math.min(LENGTH_TICKS, ticks);
 	}

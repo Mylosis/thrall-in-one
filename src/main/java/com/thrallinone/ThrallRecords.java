@@ -42,8 +42,7 @@ class ThrallRecords
 	}
 
 	/**
-	 * One cast of ours. The type and tier are null when the thrall it raised
-	 * wasn't seen; then only the count and cost go up.
+	 * One cast of ours. Type and tier can be known even without an NPC claim.
 	 */
 	void addSummon(ThrallType type, ThrallTier tier, long gp)
 	{

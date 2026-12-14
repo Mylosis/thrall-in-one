@@ -60,19 +60,30 @@ final class RuneCounts
 	@Nullable
 	static ThrallTier tierCast(Map<Integer, Integer> before, Map<Integer, Integer> after)
 	{
+		return tierCast(before, after, null);
+	}
+
+	/** Check the spell first. Only a clear payment for a different tier can override it. */
+	@Nullable
+	static ThrallTier tierCast(Map<Integer, Integer> before, Map<Integer, Integer> after, @Nullable ThrallTier spell)
+	{
+		if (spell != null && paidFor(spell, before, after))
+		{
+			return spell;
+		}
 		ThrallTier found = null;
 		for (ThrallTier tier : ThrallTier.values())
 		{
-			if (paidFor(tier, before, after))
+			if (tier != spell && paidFor(tier, before, after))
 			{
 				if (found != null)
 				{
-					return null;
+					return spell;
 				}
 				found = tier;
 			}
 		}
-		return found;
+		return found != null ? found : spell;
 	}
 
 	private static boolean paidFor(ThrallTier tier, Map<Integer, Integer> before, Map<Integer, Integer> after)
