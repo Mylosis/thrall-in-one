@@ -100,6 +100,8 @@ public class ThrallTracker
 	private boolean active;
 	/** Tick the varbit last turned on, or -1; kept after a claim, unlike {@link #castTick}. */
 	private int varbitOnTick = -1;
+	/** Tick our resurrect cooldown last started, or -1. */
+	private int cooldownTick = -1;
 	/** Tick the scene last started loading, or -1. */
 	private int loadTick = -1;
 	private int castTick = -1;
@@ -167,6 +169,7 @@ public class ThrallTracker
 		loadTick = -1;
 		castTick = -1;
 		myCast.reset();
+		cooldownTick = -1;
 		castClaimTick = -1;
 		castClaimCastTick = -1;
 		ownedSpawnTick = -1;
@@ -349,6 +352,12 @@ public class ThrallTracker
 
 		// In case the graphic's event was missed, look at our graphics now.
 		noteCastGraphic(me);
+		// The cooldown starts before the spawn, in the same tick.
+		if (cooldownTick == client.getTickCount() && myCast.cooldown(cooldownTick, ThrallType.of(npc.getId())))
+		{
+			log.debug("Our resurrect cooldown at tick {} with no cast graphic or animation seen: type {} from the spell clicked",
+				cooldownTick, myCast.getType());
+		}
 		int castTick = myCast.getTick();
 		int sinceCast = client.getTickCount() - castTick;
 		if (castTick >= 0 && sinceCast >= 0 && sinceCast <= MY_CAST_TO_SPAWN_TICKS)
@@ -593,6 +602,10 @@ public class ThrallTracker
 	@Subscribe
 	public void onVarbitChanged(VarbitChanged event)
 	{
+		if (event.getVarbitId() == VarbitID.ARCEUUS_RESURRECTION_COOLDOWN && event.getValue() != 0)
+		{
+			cooldownTick = client.getTickCount();
+		}
 		if (event.getVarbitId() != VarbitID.ARCEUUS_RESURRECTION_ACTIVE)
 		{
 			return;

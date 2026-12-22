@@ -8,8 +8,10 @@ import lombok.Getter;
  * graphic is the main one, as it also gives the thrall's type. Another
  * graphic on us can hide it, though: the teleport graphic on arriving in a
  * room of The Fractured Archive, or a boss's hit landing as we cast. The
- * Resurrect animation can still identify a cast. Read the spell used at
- * spawn, when it can fill in a missing type without creating another cast.
+ * Resurrect animation can still identify a cast. A Venator bow shot in the
+ * same tick hides both, leaving the cooldown ({@link #cooldown}). Read the
+ * spell used at spawn, when it can fill in a missing type without creating
+ * another cast.
  */
 final class OwnCast
 {
@@ -25,7 +27,7 @@ final class OwnCast
 	@Getter
 	@Nullable
 	private ThrallType type;
-	/** The latest cast was seen by its animation alone, so far. */
+	/** The latest cast was seen without its graphic, so far. */
 	private boolean fromAnimation;
 
 	private int clickTick = -1;
@@ -134,7 +136,22 @@ final class OwnCast
 		return true;
 	}
 
-	/** The latest cast was seen by its animation alone. */
+	/**
+	 * Our resurrect cooldown started as this type of thrall spawned. True if
+	 * it is a cast that showed neither sign: only for the spell clicked just
+	 * before, so a teammate's thrall can't stand in for ours.
+	 */
+	boolean cooldown(int tick, ThrallType spawned)
+	{
+		if (click == null || click.getType() != spawned || clickTick < 0
+			|| tick < clickTick || tick - clickTick > CLICK_TO_CAST_TICKS)
+		{
+			return false;
+		}
+		return animation(tick);
+	}
+
+	/** The latest cast was seen without its graphic. */
 	boolean isFromAnimation()
 	{
 		return fromAnimation;

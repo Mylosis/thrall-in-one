@@ -113,7 +113,7 @@ public class TfaHelper
 		WorldPoint at = me == null ? null : template(me.getLocalLocation());
 		if (at != null)
 		{
-			room.enter(at.getRegionID());
+			room.enter(tick, at.getRegionID());
 		}
 		updateQuadrants(tick, at, thrall);
 		updateRoom(tick, me, thrall);

@@ -28,11 +28,17 @@ dependencies {
 }
 
 group = 'com.thrallinone'
-version = '1.4.3'
+version = '1.4.4'
 
 tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'
 	options.release.set(11)
+}
+
+// Tests get a home folder of their own, away from a real RuneLite's log and settings.
+tasks.named('test') {
+	systemProperty 'java.awt.headless', 'true'
+	systemProperty 'user.home', layout.buildDirectory.dir('test-home').get().asFile.absolutePath
 }
 
 tasks.register('run', JavaExec) {

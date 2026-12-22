@@ -41,14 +41,18 @@ final class RoomReminder
 		return message.startsWith("Challenge complete: ");
 	}
 
-	void enter(int templateRegion)
+	void enter(int tick, int templateRegion)
 	{
 		// A wipe or teleport need not send "Challenge complete".
 		if (region != templateRegion)
 		{
-			reset();
 			region = templateRegion;
 			inArchive = BossKey.isTfaRegion(region);
+			// The start can arrive in the nexus just before its arena loads, in the same tick.
+			if (!inArchive || startTick != tick)
+			{
+				reset();
+			}
 		}
 	}
 
@@ -61,7 +65,7 @@ final class RoomReminder
 	boolean started(int tick, int templateRegion)
 	{
 		// Chat can arrive before the first GameTick in the new room.
-		enter(templateRegion);
+		enter(tick, templateRegion);
 		if (!inArchive)
 		{
 			return false;

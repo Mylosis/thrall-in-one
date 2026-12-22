@@ -53,6 +53,9 @@ Other plugins that hide, highlight or track thralls may not work well alongside 
 
 ## Changelog
 
+- **1.4.4:**
+  - Fixed thrall casts occasionally being missed when firing a Venator bow.
+  - Fixed reminders sometimes failing to appear after entering a boss room in The Fractured Archive.
 - **1.4.0:**
   - TFA reminders: a thrall left behind in another of Ocellus's quadrants, or outside a boss arena, now counts as gone, so you're reminded to recast.
   - If your thrall ran out between TFA rooms, you're reminded as the boss starts, before your first hit.
